@@ -27,10 +27,10 @@ var mapCmd = &cobra.Command{
 	Short: "Map identity relationships and calculate blast radius",
 	Long: `Build an identity relationship graph showing what can access what.
 
-This is what makes nexora unique - no other scanner traces relationships between:
-- GitHub workflows → secrets → AWS roles → resources
-- GitHub Apps → repos → deployment targets
-- Service accounts → permissions → data
+Traces relationships between:
+- GitHub workflows and the secrets they reference
+- GitHub Apps and the repositories they can access
+- Deploy keys and their read/write scope
 
 Use cases:
   • Blast radius: "If this identity is compromised, what can attacker reach?"

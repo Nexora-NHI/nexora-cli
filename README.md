@@ -1,32 +1,36 @@
 # nexora-cli
 
-**The only CLI that audits Non-Human Identity *lifecycle*, not just configuration.**
+Open-source security scanner for non-human identities in CI/CD and cloud infrastructure.
 
 [![CI](https://github.com/Nexora-NHI/nexora-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/Nexora-NHI/nexora-cli/actions/workflows/ci.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/Nexora-NHI/nexora-cli)](https://goreportcard.com/report/github.com/Nexora-NHI/nexora-cli)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Nexora-NHI/nexora-cli)](https://github.com/Nexora-NHI/nexora-cli/releases)
 
-![demo](demo.gif)
-
 ---
 
-## What Makes This Different
+## What it does
 
-Every scanner finds misconfigurations. Trivy, Checkov, Semgrep—they all read YAML files and flag issues.
+Four kinds of analysis, in one binary:
 
-**nexora-cli does three things they can't:**
+**Scan** reads workflow files, Kubernetes manifests, and Terraform locally, and flags
+identity-related misconfigurations: unpinned actions, `pull_request_target` checkouts,
+wildcard RBAC, hardcoded credentials.
 
-| Capability | File Scanners | nexora-cli |
-|------------|---------------|------------|
-| Find misconfigured YAML | ✅ | ✅ |
-| Check credential age | ❌ | ✅ |
-| Check when credential was last used | ❌ | ✅ |
-| Check rotation status | ❌ | ✅ |
-| Map blast radius (what can X reach?) | ❌ | ✅ |
-| Trace identity relationships | ❌ | ✅ |
+**Audit** uses the GitHub API to check things that only exist in platform metadata:
+credential age, rotation status, dormancy, expiration. File scans cannot see these
+properties because they are not in any file. If a collector fails partway through,
+the output says so — a partial inventory is never presented as a clean result.
 
-**File scanners read files. nexora-cli audits identities.**
+**Drift** compares two audit snapshots and reports what changed: new credentials,
+removed credentials, privilege expansion, risk movement. This is how you catch the
+deploy key that quietly gained write access since last quarter.
+
+**Map** builds an identity relationship graph from the GitHub API and answers
+blast-radius questions: if this workflow identity is compromised, what can it reach?
+
+Runs offline for file scans. No telemetry. Nothing is transmitted anywhere unless
+you point it at the GitHub API yourself.
 
 ---
 
@@ -45,9 +49,7 @@ chmod +x nexora
 
 ## Commands
 
-### 1. Scan (Static Analysis)
-
-Find misconfigurations in workflow files, K8s manifests, Terraform.
+### 1. Scan (static analysis)
 
 ```bash
 # Local files
@@ -63,22 +65,23 @@ nexora scan github --org my-org
 ```
 NXR-GH-001 | HIGH | Broad workflow-level write permissions
   File: .github/workflows/ci.yml:5
-  
+
   Workflow has write-all permissions. Scope to job level with minimal permissions.
-  
-NXR-GH-002 | HIGH | Action not pinned to commit SHA  
+
+NXR-GH-002 | HIGH | Action not pinned to commit SHA
   File: .github/workflows/ci.yml:15
   Evidence: uses: actions/checkout@v4
-  
+
   Pin to SHA: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11
 ```
 
-### 2. Audit (API-Powered Lifecycle Analysis)
-
-**This is unique.** No file scanner can do this.
+### 2. Audit (credential lifecycle via API)
 
 ```bash
 nexora audit github --org my-org
+
+# Save a snapshot for drift comparison later
+nexora audit github --org my-org --output audit-2025-06.json
 ```
 
 **Output:**
@@ -90,78 +93,50 @@ CREDENTIAL AUDIT: my-org
 Total Credentials: 47
 
 By Risk Level:
-  🔴 CRITICAL: 3
-  🟠 HIGH:     8
-  🟡 MEDIUM:   12
-  🟢 LOW:      24
+  CRITICAL: 3
+  HIGH:     8
+  MEDIUM:   12
+  LOW:      24
 
 Issues Detected:
-  ⏰ Stale (>90 days old):        15
-  💤 Dormant (unused >30 days):   12
-  🔄 Never rotated:               23
-
-═══════════════════════════════════════════════════════════
-CREDENTIALS REQUIRING IMMEDIATE ATTENTION
-═══════════════════════════════════════════════════════════
-
-🔴 deploy-key-production [CRITICAL]
-   Type: deploy_key | Age: 847 days
-   Scope: contents:write
-   Issues:
-     • Very old: 847 days (max recommended: 90)
-     • Never rotated since creation
-
-🔴 legacy-ci-bot [CRITICAL]
-   Type: github_app | Age: 412 days
-   Scope: admin:write, contents:write, secrets:write
-   Issues:
-     • Very old: 412 days
-     • Has access to ALL repositories
+  Stale (>90 days old):        15
+  Dormant (unused >30 days):   12
+  Never rotated:               23
 ```
 
-### 3. Map (Identity Relationship & Blast Radius)
-
-**This is unique.** Shows what an attacker can reach if an identity is compromised.
+### 3. Drift (compare two snapshots)
 
 ```bash
-nexora map --org my-org --blast-from "ci-workflow"
+nexora drift --baseline audit-2025-01.json --current audit-2025-06.json
 ```
 
 **Output:**
 ```
-🎯 BLAST RADIUS ANALYSIS: ci-workflow
-══════════════════════════════════════════════════════════
+New credentials:              1
+Removed credentials:          0
+Privilege expansions:         1
+Risk increases:               1
 
-Risk Score: 7.2/10
-Reachable Nodes: 12
-Max Depth: 4 hops
-Critical/High Resources Reachable: 3
-
-Shortest Path to Critical Resource:
-└─ ci-workflow (github_workflow)
-  └─ AWS_SECRET_KEY (github_secret) ⚠️ HIGH
-    └─ arn:aws:iam::123:role/deploy (aws_iam_role)
-      └─ prod-database-bucket (aws_resource) ⚠️ CRITICAL
-
-Reachable Resources by Risk:
-
-  [CRITICAL] (1)
-    • prod-database-bucket (depth: 4)
-
-  [HIGH] (2)
-    • AWS_SECRET_KEY (depth: 1)
-    • deploy-role (depth: 2)
+Privilege expansions (review first):
+  prod deploy key: contents:read -> contents:write
 ```
 
-**Export for visualization:**
+Exits non-zero when privileges expanded or risk increased, so it works as a
+CI gate.
+
+### 4. Map (identity relationships and blast radius)
+
 ```bash
+nexora map --org my-org --blast-from "ci-workflow"
+
+# Export for visualization
 nexora map --org my-org --format dot --output graph.dot
 dot -Tpng graph.dot -o identity-map.png
 ```
 
 ---
 
-## What It Detects
+## What it detects
 
 ### GitHub Actions
 | Rule | Description |
@@ -192,36 +167,47 @@ dot -Tpng graph.dot -o identity-map.png
 | NXR-IAC-003 | IAM trust policy too broad |
 | NXR-IAC-004 | Resource wildcard with broad actions |
 
-### Lifecycle (API-Powered)
-| Check | What It Detects |
-|-------|-----------------|  
-| Age | Credentials older than 90 days |
+### Lifecycle checks (API-powered)
+| Check | What it detects |
+|-------|-----------------|
+| Age | Credentials older than 90 days (configurable) |
 | Rotation | Never rotated or overdue for rotation |
 | Dormancy | Credentials not used in 30+ days |
 | Expiration | Expired or expiring soon |
-| Scope creep | Permissions broader than needed |
 
 ---
 
-## Output Formats
+## Known limitations
+
+- **Coverage is GitHub-only for API analysis.** `audit` and `map` do not yet
+  support GitLab, AWS, or Kubernetes APIs.
+- **NXR-GH-006 is noisy.** It flags most `pull_request_target` workflows that
+  reference `GITHUB_TOKEN`. A permissions-aware redesign is planned.
+- **Dormancy is partially inferred.** The GitHub API does not expose last-used
+  timestamps for most credential types, so dormancy detection applies only where
+  metadata exists.
+- **Drift matching is by credential ID.** A credential deleted and recreated
+  appears as a removal plus an addition, not a modification.
+- **Severity ratings are heuristics**, not proof of exploitability. Treat them
+  as a prioritization aid.
+
+If you hit a false positive, open an issue with the workflow file. We will
+reproduce it, add a regression test, and fix it.
+
+---
+
+## Output formats
 
 ```bash
-# Terminal (default)
-nexora scan workflows --path ./
-
-# JSON
-nexora scan workflows --path ./ --format json
-
-# SARIF (for GitHub Code Scanning)
-nexora scan workflows --path ./ --format sarif --output results.sarif
-
-# OCSF (for SIEM integration)
-nexora scan workflows --path ./ --format ocsf
+nexora scan workflows --path ./                     # terminal
+nexora scan workflows --path ./ --format json       # JSON (severity as string)
+nexora scan workflows --path ./ --format sarif      # SARIF, for GitHub Code Scanning
+nexora scan workflows --path ./ --format ocsf       # OCSF, for SIEM integration
 ```
 
 ---
 
-## CI/CD Integration
+## CI/CD integration
 
 ### GitHub Actions
 
@@ -256,58 +242,39 @@ nhi-scan:
 
 ## Research
 
-We scanned 32 popular open-source repos (18 in batch 1, 14 in batch 2). Real findings:
+We scanned 32 popular open-source repos with the file scanner. Findings:
 
 **Batch 1 (18 repos):** 823 total findings
-- 83% had workflow-level write permissions (should be job-scoped)
+- 83% had workflow-level write permissions
 - 50% had unpinned actions
-- Worst offenders: grafana/grafana (291), facebook/react (165), vercel/next.js (126)
-- Clean repos: cert-manager, OPA
 
 **Batch 2 (14 repos):** 267 total findings
 - 94% unpinned actions
 - 5% workflow-level permissions
-- Worst offenders: actions/runner (57), golangci-lint (41), nektos/act (39)
-- Clean repo: traefik
 
-Security tools scanned:
-- trufflesecurity/trufflehog: 35 findings
-- aquasecurity/tfsec: 30 findings
-- github/super-linter: 31 findings
-
-[Batch 1 research →](docs/research/ci-cd-nhi-scan-2026.md) | [Batch 2 research →](docs/research/ci-cd-nhi-scan-2026-batch2.md)
+Counts include informational findings; they measure rule hits, not confirmed
+exploitable conditions. [Batch 1 research →](docs/research/ci-cd-nhi-scan-2026.md) | [Batch 2 research →](docs/research/ci-cd-nhi-scan-2026-batch2.md)
 
 ---
 
 ## Privacy
 
-- **No telemetry.** We don't collect usage data.
-- **Offline-first.** Static scanning works without network.
-- **API calls are explicit.** `audit` and `map` commands clearly require API access.
-- **Your data stays local.** No cloud upload.
+- **No telemetry.** Nothing is collected or transmitted.
+- **Offline-first.** Static scanning works without network access.
+- **API calls are explicit.** `audit` and `map` require a token you supply and
+  only talk to the GitHub API.
+- **Evidence bundles and audit output files are written with owner-only
+  permissions** (0600).
 
 ---
 
 ## Contributing
 
-Issues and PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Issues and PRs welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). False positive
+reports are especially useful — include the workflow file or a minimal repro.
 
 ---
 
 ## License
 
 Apache 2.0
-
----
-
-## Why We Built This
-
-The tj-actions incident (March 2025) compromised 23,000 repos because workflows used `@v39` instead of pinning to SHA.
-
-But the bigger problem: those repos had service accounts, deploy keys, and API tokens that were never audited. Created years ago. Never rotated. No one knew what they could access.
-
-File scanners catch one part of this. nexora-cli catches the rest.
-
----
-
-**Star us if this is useful:** [github.com/Nexora-NHI/nexora-cli](https://github.com/Nexora-NHI/nexora-cli)

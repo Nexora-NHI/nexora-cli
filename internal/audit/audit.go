@@ -1,5 +1,6 @@
 // Package audit provides credential lifecycle auditing via platform APIs.
-// This is UNIQUE - file scanners cannot detect credential age, last use, or rotation status.
+// File scanners cannot detect credential age, last use, or rotation status;
+// this package can, within the limits of what each platform API exposes.
 package audit
 
 import (
@@ -19,6 +20,9 @@ type CredentialAudit struct {
 	AuditedAt   time.Time           `json:"audited_at"`
 	Credentials []AuditedCredential `json:"credentials"`
 	Summary     AuditSummary        `json:"summary"`
+	// Warnings lists collectors that failed or were incomplete. A non-empty
+	// list means the inventory is partial and must not be read as clean.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // AuditedCredential represents a single credential with lifecycle data
@@ -103,18 +107,27 @@ func (a *GitHubAuditor) AuditOrg(ctx context.Context, org string) (*CredentialAu
 		AuditedAt: time.Now(),
 	}
 
+	// Collector failures are surfaced, not swallowed: an audit that could
+	// not read deploy keys must say so, or the user reads an incomplete
+	// inventory as a clean bill of health.
 	deployKeys, err := a.auditDeployKeys(ctx, org)
-	if err == nil {
+	if err != nil {
+		audit.Warnings = append(audit.Warnings, fmt.Sprintf("deploy keys incomplete: %v", err))
+	} else {
 		audit.Credentials = append(audit.Credentials, deployKeys...)
 	}
 
 	secrets, err := a.auditOrgSecrets(ctx, org)
-	if err == nil {
+	if err != nil {
+		audit.Warnings = append(audit.Warnings, fmt.Sprintf("org secrets incomplete: %v", err))
+	} else {
 		audit.Credentials = append(audit.Credentials, secrets...)
 	}
 
 	apps, err := a.auditGitHubApps(ctx, org)
-	if err == nil {
+	if err != nil {
+		audit.Warnings = append(audit.Warnings, fmt.Sprintf("github apps incomplete: %v", err))
+	} else {
 		audit.Credentials = append(audit.Credentials, apps...)
 	}
 
@@ -127,43 +140,71 @@ func (a *GitHubAuditor) AuditOrg(ctx context.Context, org string) (*CredentialAu
 	return audit, nil
 }
 
+// listAllOrgRepos pages through every repository in the org. The previous
+// implementation read a single page, so organizations with more than 100
+// repositories were silently audited for a fraction of their deploy keys.
+func listAllOrgRepos(ctx context.Context, client *github.Client, org string) ([]*github.Repository, error) {
+	var all []*github.Repository
+	opts := &github.RepositoryListByOrgOptions{
+		ListOptions: github.ListOptions{PerPage: 100},
+	}
+	for {
+		page, resp, err := client.Repositories.ListByOrg(ctx, org, opts)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
+	}
+	return all, nil
+}
+
 func (a *GitHubAuditor) auditDeployKeys(ctx context.Context, org string) ([]AuditedCredential, error) {
 	var credentials []AuditedCredential
 
-	repos, _, err := a.client.Repositories.ListByOrg(ctx, org, &github.RepositoryListByOrgOptions{
-		ListOptions: github.ListOptions{PerPage: 100},
-	})
+	repos, err := listAllOrgRepos(ctx, a.client, org)
 	if err != nil {
 		return nil, err
 	}
 
 	for _, repo := range repos {
-		keys, _, err := a.client.Repositories.ListKeys(ctx, org, repo.GetName(), nil)
-		if err != nil {
-			continue
-		}
-
-		for _, key := range keys {
-			cred := AuditedCredential{
-				ID:        fmt.Sprintf("deploy-key-%d", key.GetID()),
-				Name:      fmt.Sprintf("%s/%s: %s", org, repo.GetName(), key.GetTitle()),
-				Type:      "deploy_key",
-				CreatedAt: key.GetCreatedAt().Time,
-				AgeInDays: int(time.Since(key.GetCreatedAt().Time).Hours() / 24),
-				Metadata: map[string]string{
-					"repo":      repo.GetFullName(),
-					"read_only": fmt.Sprintf("%v", key.GetReadOnly()),
-				},
+		opts := &github.ListOptions{PerPage: 100}
+		for {
+			keys, resp, err := a.client.Repositories.ListKeys(ctx, org, repo.GetName(), opts)
+			if err != nil {
+				break
 			}
 
-			if !key.GetReadOnly() {
-				cred.Scope = "contents:write"
-			} else {
-				cred.Scope = "contents:read"
+			for _, key := range keys {
+				cred := AuditedCredential{
+					ID:        fmt.Sprintf("deploy-key-%d", key.GetID()),
+					Name:      fmt.Sprintf("%s/%s: %s", org, repo.GetName(), key.GetTitle()),
+					Type:      "deploy_key",
+					CreatedAt: key.GetCreatedAt().Time,
+					AgeInDays: int(time.Since(key.GetCreatedAt().Time).Hours() / 24),
+					Metadata: map[string]string{
+						"repo":      repo.GetFullName(),
+						"read_only": fmt.Sprintf("%v", key.GetReadOnly()),
+					},
+				}
+
+				if !key.GetReadOnly() {
+					cred.Scope = "contents:write"
+				} else {
+					cred.Scope = "contents:read"
+				}
+
+				cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
+				credentials = append(credentials, cred)
 			}
 
-			cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
-			credentials = append(credentials, cred)
+			if resp.NextPage == 0 {
+				break
+			}
+			opts.Page = resp.NextPage
 		}
 	}
 
@@ -173,36 +214,44 @@ func (a *GitHubAuditor) auditDeployKeys(ctx context.Context, org string) ([]Audi
 func (a *GitHubAuditor) auditOrgSecrets(ctx context.Context, org string) ([]AuditedCredential, error) {
 	var credentials []AuditedCredential
 
-	secrets, _, err := a.client.Actions.ListOrgSecrets(ctx, org, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, secret := range secrets.Secrets {
-		lastRotated := secret.UpdatedAt.Time
-		cred := AuditedCredential{
-			ID:          fmt.Sprintf("secret-%s", secret.Name),
-			Name:        secret.Name,
-			Type:        "org_secret",
-			CreatedAt:   secret.CreatedAt.Time,
-			LastRotated: &lastRotated,
-			AgeInDays:   int(time.Since(secret.CreatedAt.Time).Hours() / 24),
-			Scope:       secret.Visibility,
-			Metadata: map[string]string{
-				"visibility": secret.Visibility,
-			},
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		secrets, resp, err := a.client.Actions.ListOrgSecrets(ctx, org, opts)
+		if err != nil {
+			return nil, err
 		}
 
-		cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
-
-		if isHighValueSecretName(secret.Name) && cred.Risk != RiskCritical {
-			cred.RiskReasons = append(cred.RiskReasons, "High-value credential type detected from name")
-			if cred.Risk == RiskLow || cred.Risk == RiskMedium {
-				cred.Risk = RiskHigh
+		for _, secret := range secrets.Secrets {
+			lastRotated := secret.UpdatedAt.Time
+			cred := AuditedCredential{
+				ID:          fmt.Sprintf("secret-%s", secret.Name),
+				Name:        secret.Name,
+				Type:        "org_secret",
+				CreatedAt:   secret.CreatedAt.Time,
+				LastRotated: &lastRotated,
+				AgeInDays:   int(time.Since(secret.CreatedAt.Time).Hours() / 24),
+				Scope:       secret.Visibility,
+				Metadata: map[string]string{
+					"visibility": secret.Visibility,
+				},
 			}
+
+			cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
+
+			if isHighValueSecretName(secret.Name) && cred.Risk != RiskCritical {
+				cred.RiskReasons = append(cred.RiskReasons, "High-value credential type detected from name")
+				if cred.Risk == RiskLow || cred.Risk == RiskMedium {
+					cred.Risk = RiskHigh
+				}
+			}
+
+			credentials = append(credentials, cred)
 		}
 
-		credentials = append(credentials, cred)
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 
 	return credentials, nil
@@ -211,42 +260,50 @@ func (a *GitHubAuditor) auditOrgSecrets(ctx context.Context, org string) ([]Audi
 func (a *GitHubAuditor) auditGitHubApps(ctx context.Context, org string) ([]AuditedCredential, error) {
 	var credentials []AuditedCredential
 
-	installations, _, err := a.client.Organizations.ListInstallations(ctx, org, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, inst := range installations.Installations {
-		cred := AuditedCredential{
-			ID:        fmt.Sprintf("app-%d", inst.GetID()),
-			Name:      inst.GetAppSlug(),
-			Type:      "github_app",
-			CreatedAt: inst.GetCreatedAt().Time,
-			AgeInDays: int(time.Since(inst.GetCreatedAt().Time).Hours() / 24),
-			Metadata: map[string]string{
-				"app_id":               fmt.Sprintf("%d", inst.GetAppID()),
-				"repository_selection": inst.GetRepositorySelection(),
-			},
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		installations, resp, err := a.client.Organizations.ListInstallations(ctx, org, opts)
+		if err != nil {
+			return nil, err
 		}
 
-		if suspendedAt := inst.GetSuspendedAt(); !suspendedAt.Time.IsZero() {
-			cred.Metadata["suspended_at"] = suspendedAt.Time.Format(time.RFC3339)
-		}
-
-		if inst.Permissions != nil {
-			cred.Scope = summarizeAppPermissions(inst.Permissions)
-		}
-
-		cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
-
-		if inst.GetRepositorySelection() == "all" {
-			cred.RiskReasons = append(cred.RiskReasons, "Has access to ALL repositories")
-			if cred.Risk != RiskCritical {
-				cred.Risk = RiskHigh
+		for _, inst := range installations.Installations {
+			cred := AuditedCredential{
+				ID:        fmt.Sprintf("app-%d", inst.GetID()),
+				Name:      inst.GetAppSlug(),
+				Type:      "github_app",
+				CreatedAt: inst.GetCreatedAt().Time,
+				AgeInDays: int(time.Since(inst.GetCreatedAt().Time).Hours() / 24),
+				Metadata: map[string]string{
+					"app_id":               fmt.Sprintf("%d", inst.GetAppID()),
+					"repository_selection": inst.GetRepositorySelection(),
+				},
 			}
+
+			if suspendedAt := inst.GetSuspendedAt(); !suspendedAt.Time.IsZero() {
+				cred.Metadata["suspended_at"] = suspendedAt.Time.Format(time.RFC3339)
+			}
+
+			if inst.Permissions != nil {
+				cred.Scope = summarizeAppPermissions(inst.Permissions)
+			}
+
+			cred.Risk, cred.RiskReasons = a.assessCredentialRisk(&cred)
+
+			if inst.GetRepositorySelection() == "all" {
+				cred.RiskReasons = append(cred.RiskReasons, "Has access to ALL repositories")
+				if cred.Risk != RiskCritical {
+					cred.Risk = RiskHigh
+				}
+			}
+
+			credentials = append(credentials, cred)
 		}
 
-		credentials = append(credentials, cred)
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 
 	return credentials, nil
@@ -263,7 +320,7 @@ func (a *GitHubAuditor) assessCredentialRisk(cred *AuditedCredential) (RiskLevel
 		risk = RiskCritical
 	} else if cred.AgeInDays > a.thresholds.MaxAgeDays {
 		reasons = append(reasons, fmt.Sprintf("Stale: %d days old (max recommended: %d)", cred.AgeInDays, a.thresholds.MaxAgeDays))
-		if risk < RiskHigh {
+		if riskLessThan(risk, RiskHigh) {
 			risk = RiskHigh
 		}
 	}
@@ -272,12 +329,12 @@ func (a *GitHubAuditor) assessCredentialRisk(cred *AuditedCredential) (RiskLevel
 		cred.DormantDays = int(now.Sub(*cred.LastUsedAt).Hours() / 24)
 		if cred.DormantDays > a.thresholds.MaxDormantDays*3 {
 			reasons = append(reasons, fmt.Sprintf("Dormant: not used in %d days", cred.DormantDays))
-			if risk < RiskHigh {
+			if riskLessThan(risk, RiskHigh) {
 				risk = RiskHigh
 			}
 		} else if cred.DormantDays > a.thresholds.MaxDormantDays {
 			reasons = append(reasons, fmt.Sprintf("Potentially dormant: not used in %d days", cred.DormantDays))
-			if risk < RiskMedium {
+			if riskLessThan(risk, RiskMedium) {
 				risk = RiskMedium
 			}
 		}
@@ -287,18 +344,18 @@ func (a *GitHubAuditor) assessCredentialRisk(cred *AuditedCredential) (RiskLevel
 		daysSinceRotation := int(now.Sub(*cred.LastRotated).Hours() / 24)
 		if daysSinceRotation > a.thresholds.MaxRotationDays*2 {
 			reasons = append(reasons, fmt.Sprintf("Rotation overdue: last rotated %d days ago", daysSinceRotation))
-			if risk < RiskHigh {
+			if riskLessThan(risk, RiskHigh) {
 				risk = RiskHigh
 			}
 		} else if daysSinceRotation > a.thresholds.MaxRotationDays {
 			reasons = append(reasons, fmt.Sprintf("Should rotate: last rotated %d days ago", daysSinceRotation))
-			if risk < RiskMedium {
+			if riskLessThan(risk, RiskMedium) {
 				risk = RiskMedium
 			}
 		}
 	} else if cred.AgeInDays > a.thresholds.MaxRotationDays {
 		reasons = append(reasons, "Never rotated since creation")
-		if risk < RiskMedium {
+		if riskLessThan(risk, RiskMedium) {
 			risk = RiskMedium
 		}
 	}
@@ -309,7 +366,7 @@ func (a *GitHubAuditor) assessCredentialRisk(cred *AuditedCredential) (RiskLevel
 			risk = RiskCritical
 		} else if cred.ExpiresAt.Before(now.Add(time.Duration(a.thresholds.ExpirationWarning) * 24 * time.Hour)) {
 			reasons = append(reasons, fmt.Sprintf("Expires in %d days", int(cred.ExpiresAt.Sub(now).Hours()/24)))
-			if risk < RiskMedium {
+			if riskLessThan(risk, RiskMedium) {
 				risk = RiskMedium
 			}
 		}
@@ -417,4 +474,11 @@ func riskOrder(r RiskLevel) int {
 	default:
 		return 4
 	}
+}
+
+// riskLessThan compares risk levels by severity order, not lexicographically.
+// The previous string comparison ("low" < "high" is false) silently disabled
+// every escalation branch in assessCredentialRisk.
+func riskLessThan(a, b RiskLevel) bool {
+	return riskOrder(a) > riskOrder(b)
 }

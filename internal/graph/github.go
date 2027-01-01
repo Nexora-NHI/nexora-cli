@@ -62,79 +62,103 @@ func (b *GitHubGraphBuilder) BuildRepoGraph(ctx context.Context, owner, repo str
 }
 
 func (b *GitHubGraphBuilder) addGitHubApps(ctx context.Context, org string, g *IdentityGraph) error {
-	installations, _, err := b.client.Organizations.ListInstallations(ctx, org, nil)
-	if err != nil {
-		return err
-	}
-
-	for _, inst := range installations.Installations {
-		node := &IdentityNode{
-			ID:       fmt.Sprintf("app-%d", inst.GetID()),
-			Name:     inst.GetAppSlug(),
-			Type:     NodeTypeGitHubApp,
-			Provider: "github",
-			Risk:     assessAppRisk(inst),
-			Metadata: map[string]string{
-				"app_id":               fmt.Sprintf("%d", inst.GetAppID()),
-				"repository_selection": inst.GetRepositorySelection(),
-			},
+	opts := &github.ListOptions{PerPage: 100}
+	for {
+		installations, resp, err := b.client.Organizations.ListInstallations(ctx, org, opts)
+		if err != nil {
+			return err
 		}
 
-		if inst.Permissions != nil {
-			node.Permissions = extractAppPermissions(inst.Permissions)
+		for _, inst := range installations.Installations {
+			node := &IdentityNode{
+				ID:       fmt.Sprintf("app-%d", inst.GetID()),
+				Name:     inst.GetAppSlug(),
+				Type:     NodeTypeGitHubApp,
+				Provider: "github",
+				Risk:     assessAppRisk(inst),
+				Metadata: map[string]string{
+					"app_id":               fmt.Sprintf("%d", inst.GetAppID()),
+					"repository_selection": inst.GetRepositorySelection(),
+				},
+			}
+
+			if inst.Permissions != nil {
+				node.Permissions = extractAppPermissions(inst.Permissions)
+			}
+
+			g.AddNode(node)
 		}
 
-		g.AddNode(node)
+		if resp.NextPage == 0 {
+			break
+		}
+		opts.Page = resp.NextPage
 	}
 
 	return nil
 }
 
 func (b *GitHubGraphBuilder) addWorkflows(ctx context.Context, org string, g *IdentityGraph) error {
-	repos, _, err := b.client.Repositories.ListByOrg(ctx, org, &github.RepositoryListByOrgOptions{
+	repoOpts := &github.RepositoryListByOrgOptions{
 		ListOptions: github.ListOptions{PerPage: 100},
-	})
-	if err != nil {
-		return err
 	}
-
-	for _, repo := range repos {
-		if err := b.addRepoWorkflows(ctx, org, repo.GetName(), g); err != nil {
-			continue
+	for {
+		repos, resp, err := b.client.Repositories.ListByOrg(ctx, org, repoOpts)
+		if err != nil {
+			return err
 		}
+
+		for _, repo := range repos {
+			if err := b.addRepoWorkflows(ctx, org, repo.GetName(), g); err != nil {
+				continue
+			}
+		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		repoOpts.Page = resp.NextPage
 	}
 
 	return nil
 }
 
 func (b *GitHubGraphBuilder) addRepoWorkflows(ctx context.Context, owner, repo string, g *IdentityGraph) error {
-	workflows, _, err := b.client.Actions.ListWorkflows(ctx, owner, repo, nil)
-	if err != nil {
-		return err
-	}
-
-	for _, wf := range workflows.Workflows {
-		node := &IdentityNode{
-			ID:       fmt.Sprintf("workflow-%d", wf.GetID()),
-			Name:     fmt.Sprintf("%s/%s: %s", owner, repo, wf.GetName()),
-			Type:     NodeTypeGitHubWorkflow,
-			Provider: "github",
-			Risk:     RiskMedium,
-			Metadata: map[string]string{
-				"repo": fmt.Sprintf("%s/%s", owner, repo),
-				"path": wf.GetPath(),
-			},
+	wfOpts := &github.ListOptions{PerPage: 100}
+	for {
+		workflows, resp, err := b.client.Actions.ListWorkflows(ctx, owner, repo, wfOpts)
+		if err != nil {
+			return err
 		}
 
-		g.AddNode(node)
+		for _, wf := range workflows.Workflows {
+			node := &IdentityNode{
+				ID:       fmt.Sprintf("workflow-%d", wf.GetID()),
+				Name:     fmt.Sprintf("%s/%s: %s", owner, repo, wf.GetName()),
+				Type:     NodeTypeGitHubWorkflow,
+				Provider: "github",
+				Risk:     RiskMedium,
+				Metadata: map[string]string{
+					"repo": fmt.Sprintf("%s/%s", owner, repo),
+					"path": wf.GetPath(),
+				},
+			}
 
-		content, _, _, err := b.client.Repositories.GetContents(ctx, owner, repo, wf.GetPath(), nil)
-		if err == nil && content != nil {
-			decodedContent, err := content.GetContent()
-			if err == nil {
-				b.analyzeWorkflowContent(decodedContent, node, g)
+			g.AddNode(node)
+
+			content, _, _, err := b.client.Repositories.GetContents(ctx, owner, repo, wf.GetPath(), nil)
+			if err == nil && content != nil {
+				decodedContent, err := content.GetContent()
+				if err == nil {
+					b.analyzeWorkflowContent(decodedContent, node, g)
+				}
 			}
 		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		wfOpts.Page = resp.NextPage
 	}
 
 	return nil
@@ -195,101 +219,133 @@ func (b *GitHubGraphBuilder) analyzeWorkflowContent(content string, workflowNode
 }
 
 func (b *GitHubGraphBuilder) addSecrets(ctx context.Context, org string, g *IdentityGraph) error {
-	secrets, _, err := b.client.Actions.ListOrgSecrets(ctx, org, nil)
-	if err != nil {
-		return err
-	}
-
-	for _, secret := range secrets.Secrets {
-		node := &IdentityNode{
-			ID:       fmt.Sprintf("secret-%s", secret.Name),
-			Name:     secret.Name,
-			Type:     NodeTypeGitHubSecret,
-			Provider: "github",
-			Risk:     assessSecretRisk(secret.Name),
-			Metadata: map[string]string{
-				"visibility": secret.Visibility,
-			},
+	secOpts := &github.ListOptions{PerPage: 100}
+	for {
+		secrets, resp, err := b.client.Actions.ListOrgSecrets(ctx, org, secOpts)
+		if err != nil {
+			return err
 		}
 
-		g.AddNode(node)
+		for _, secret := range secrets.Secrets {
+			node := &IdentityNode{
+				ID:       fmt.Sprintf("secret-%s", secret.Name),
+				Name:     secret.Name,
+				Type:     NodeTypeGitHubSecret,
+				Provider: "github",
+				Risk:     assessSecretRisk(secret.Name),
+				Metadata: map[string]string{
+					"visibility": secret.Visibility,
+				},
+			}
+
+			g.AddNode(node)
+		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		secOpts.Page = resp.NextPage
 	}
 
 	return nil
 }
 
 func (b *GitHubGraphBuilder) addRepoSecrets(ctx context.Context, owner, repo string, g *IdentityGraph) error {
-	secrets, _, err := b.client.Actions.ListRepoSecrets(ctx, owner, repo, nil)
-	if err != nil {
-		return err
-	}
-
-	for _, secret := range secrets.Secrets {
-		node := &IdentityNode{
-			ID:       fmt.Sprintf("secret-%s-%s", repo, secret.Name),
-			Name:     fmt.Sprintf("%s/%s: %s", owner, repo, secret.Name),
-			Type:     NodeTypeGitHubSecret,
-			Provider: "github",
-			Risk:     assessSecretRisk(secret.Name),
-			Metadata: map[string]string{
-				"repo": fmt.Sprintf("%s/%s", owner, repo),
-			},
+	secOpts := &github.ListOptions{PerPage: 100}
+	for {
+		secrets, resp, err := b.client.Actions.ListRepoSecrets(ctx, owner, repo, secOpts)
+		if err != nil {
+			return err
 		}
 
-		g.AddNode(node)
+		for _, secret := range secrets.Secrets {
+			node := &IdentityNode{
+				ID:       fmt.Sprintf("secret-%s-%s", repo, secret.Name),
+				Name:     fmt.Sprintf("%s/%s: %s", owner, repo, secret.Name),
+				Type:     NodeTypeGitHubSecret,
+				Provider: "github",
+				Risk:     assessSecretRisk(secret.Name),
+				Metadata: map[string]string{
+					"repo": fmt.Sprintf("%s/%s", owner, repo),
+				},
+			}
+
+			g.AddNode(node)
+		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		secOpts.Page = resp.NextPage
 	}
 
 	return nil
 }
 
 func (b *GitHubGraphBuilder) addDeployKeys(ctx context.Context, org string, g *IdentityGraph) error {
-	repos, _, err := b.client.Repositories.ListByOrg(ctx, org, &github.RepositoryListByOrgOptions{
+	repoOpts := &github.RepositoryListByOrgOptions{
 		ListOptions: github.ListOptions{PerPage: 100},
-	})
-	if err != nil {
-		return err
 	}
-
-	for _, repo := range repos {
-		if err := b.addRepoDeployKeys(ctx, org, repo.GetName(), g); err != nil {
-			continue
+	for {
+		repos, resp, err := b.client.Repositories.ListByOrg(ctx, org, repoOpts)
+		if err != nil {
+			return err
 		}
+
+		for _, repo := range repos {
+			if err := b.addRepoDeployKeys(ctx, org, repo.GetName(), g); err != nil {
+				continue
+			}
+		}
+
+		if resp.NextPage == 0 {
+			break
+		}
+		repoOpts.Page = resp.NextPage
 	}
 
 	return nil
 }
 
 func (b *GitHubGraphBuilder) addRepoDeployKeys(ctx context.Context, owner, repo string, g *IdentityGraph) error {
-	keys, _, err := b.client.Repositories.ListKeys(ctx, owner, repo, nil)
-	if err != nil {
-		return err
-	}
-
-	for _, key := range keys {
-		risk := RiskMedium
-		if !key.GetReadOnly() {
-			risk = RiskHigh
+	keyOpts := &github.ListOptions{PerPage: 100}
+	for {
+		keys, resp, err := b.client.Repositories.ListKeys(ctx, owner, repo, keyOpts)
+		if err != nil {
+			return err
 		}
 
-		node := &IdentityNode{
-			ID:       fmt.Sprintf("deploy-key-%d", key.GetID()),
-			Name:     fmt.Sprintf("%s/%s: %s", owner, repo, key.GetTitle()),
-			Type:     NodeTypeDeployKey,
-			Provider: "github",
-			Risk:     risk,
-			Metadata: map[string]string{
-				"repo":      fmt.Sprintf("%s/%s", owner, repo),
-				"read_only": fmt.Sprintf("%v", key.GetReadOnly()),
-			},
+		for _, key := range keys {
+			risk := RiskMedium
+			if !key.GetReadOnly() {
+				risk = RiskHigh
+			}
+
+			node := &IdentityNode{
+				ID:       fmt.Sprintf("deploy-key-%d", key.GetID()),
+				Name:     fmt.Sprintf("%s/%s: %s", owner, repo, key.GetTitle()),
+				Type:     NodeTypeDeployKey,
+				Provider: "github",
+				Risk:     risk,
+				Metadata: map[string]string{
+					"repo":      fmt.Sprintf("%s/%s", owner, repo),
+					"read_only": fmt.Sprintf("%v", key.GetReadOnly()),
+				},
+			}
+
+			if !key.GetReadOnly() {
+				node.Permissions = []string{"contents:write"}
+			} else {
+				node.Permissions = []string{"contents:read"}
+			}
+
+			g.AddNode(node)
 		}
 
-		if !key.GetReadOnly() {
-			node.Permissions = []string{"contents:write"}
-		} else {
-			node.Permissions = []string{"contents:read"}
+		if resp.NextPage == 0 {
+			break
 		}
-
-		g.AddNode(node)
+		keyOpts.Page = resp.NextPage
 	}
 
 	return nil

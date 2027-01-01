@@ -1,5 +1,5 @@
 // Package graph provides identity relationship mapping and blast radius analysis.
-// This is what makes nexora-cli UNIQUE - no other scanner traces identity relationships.
+// Package graph builds identity relationship graphs from platform APIs.
 package graph
 
 import (

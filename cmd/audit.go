@@ -34,7 +34,8 @@ This uses platform APIs to check:
   • Dormancy (when was it last used?)
   • Expiration status
 
-No other scanner can do this - they only read static files.
+These properties only exist in platform APIs, not in files, so a file
+scan cannot see them. Requires a token with read access to the organization.
 
 Examples:
   # Audit GitHub org
@@ -98,6 +99,15 @@ func runAuditGitHub(cmd *cobra.Command, args []string) error {
 	fmt.Println("═══════════════════════════════════════════════════════════")
 	fmt.Printf("CREDENTIAL AUDIT: %s\n", auditOrg)
 	fmt.Println("═══════════════════════════════════════════════════════════")
+	if len(result.Warnings) > 0 {
+		fmt.Println()
+		fmt.Println("WARNING: INCOMPLETE AUDIT. Some collectors failed:")
+		for _, w := range result.Warnings {
+			fmt.Printf("  ! %s\n", w)
+		}
+		fmt.Println("The inventory below is partial. Do not read it as clean.")
+	}
+
 	fmt.Printf("\nTotal Credentials: %d\n\n", result.Summary.TotalCredentials)
 
 	fmt.Println("By Risk Level:")
@@ -167,7 +177,7 @@ func runAuditGitHub(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		if err := os.WriteFile(auditOutput, data, 0644); err != nil {
+		if err := os.WriteFile(auditOutput, data, 0600); err != nil {
 			return err
 		}
 		fmt.Printf("\n📄 Results written to: %s\n", auditOutput)
