@@ -52,12 +52,18 @@ func warnCoverage(cov finding.ScanCoverage) {
 
 // finishScan applies the shared scan contract: write output, warn on
 // partial coverage, exit with the contract code.
-func finishScan(cmd *cobra.Command, findings []finding.Finding, cov finding.ScanCoverage, failOn finding.Severity, format, output, bundle string) error {
-	if err := writeFindings(cmd, findings, format, output, bundle, ""); err != nil {
+//
+// displayed carries the findings after the reporting threshold (--severity)
+// is applied and is what gets written to output. all carries every finding
+// before filtering: enforcement (--fail-on) must be evaluated against the
+// unfiltered result set, otherwise a high reporting threshold could hide
+// blocking findings from the exit-code evaluation.
+func finishScan(cmd *cobra.Command, displayed, all []finding.Finding, cov finding.ScanCoverage, failOn finding.Severity, format, output, bundle string) error {
+	if err := writeFindings(cmd, displayed, format, output, bundle, "", cov); err != nil {
 		return err
 	}
 	warnCoverage(cov)
-	if code := scanExitCode(findings, failOn, cov); code != 0 {
+	if code := scanExitCode(all, failOn, cov); code != 0 {
 		os.Exit(code)
 	}
 	return nil

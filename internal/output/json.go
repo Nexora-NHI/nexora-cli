@@ -9,19 +9,21 @@ import (
 )
 
 type JSONReport struct {
-	ScanID        string            `json:"scan_id"`
-	ScanTimestamp string            `json:"scan_timestamp_utc"`
-	Version       string            `json:"version"`
-	TotalFindings int               `json:"total_findings"`
-	Findings      []finding.Finding `json:"findings"`
+	ScanID        string               `json:"scan_id"`
+	ScanTimestamp string               `json:"scan_timestamp_utc"`
+	Version       string               `json:"version"`
+	TotalFindings int                  `json:"total_findings"`
+	Coverage      finding.ScanCoverage `json:"coverage"`
+	Findings      []finding.Finding    `json:"findings"`
 }
 
-func WriteJSON(w io.Writer, scanID, version string, findings []finding.Finding) error {
+func WriteJSON(w io.Writer, scanID, version string, findings []finding.Finding, cov finding.ScanCoverage) error {
 	report := JSONReport{
 		ScanID:        scanID,
 		ScanTimestamp: time.Now().UTC().Format(time.RFC3339),
 		Version:       version,
 		TotalFindings: len(findings),
+		Coverage:      cov,
 		Findings:      findings,
 	}
 	enc := json.NewEncoder(w)

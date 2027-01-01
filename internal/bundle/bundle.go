@@ -31,13 +31,14 @@ type Manifest struct {
 }
 
 type ScanMetadata struct {
-	ScanID           string `json:"scan_id"`
-	ScanTimestampUTC string `json:"scan_timestamp_utc"`
-	Version          string `json:"version"`
-	TotalFindings    int    `json:"total_findings"`
+	ScanID           string               `json:"scan_id"`
+	ScanTimestampUTC string               `json:"scan_timestamp_utc"`
+	Version          string               `json:"version"`
+	TotalFindings    int                  `json:"total_findings"`
+	Coverage         finding.ScanCoverage `json:"coverage"`
 }
 
-func Write(dir, scanID, version string, findings []finding.Finding) error {
+func Write(dir, scanID, version string, findings []finding.Finding, cov finding.ScanCoverage) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create bundle dir: %w", err)
 	}
@@ -49,23 +50,23 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 
 	files := map[string]func() error{
 		"findings.json": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
 			defer func() { _ = f.Close() }()
-			return output.WriteJSON(f, scanID, version, findings)
+			return output.WriteJSON(f, scanID, version, findings, cov)
 		},
 		"findings.sarif": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.sarif"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.sarif"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
 			defer func() { _ = f.Close() }()
-			return output.WriteSARIF(f, version, findings)
+			return output.WriteSARIF(f, version, findings, cov)
 		},
 		"findings.ocsf.jsonl": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.ocsf.jsonl"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.ocsf.jsonl"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -78,8 +79,9 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 				ScanTimestampUTC: now,
 				Version:          version,
 				TotalFindings:    len(findings),
+				Coverage:         cov,
 			}
-			f, err := os.OpenFile(filepath.Join(dir, "scan-metadata.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "scan-metadata.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -114,7 +116,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 		FilesRootHash:    rootHash,
 	}
 
-	mf, err := os.OpenFile(filepath.Join(dir, "manifest.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	mf, err := os.OpenFile(filepath.Join(dir, "manifest.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 	if err != nil {
 		return fmt.Errorf("create manifest.json: %w", err)
 	}
@@ -143,7 +145,7 @@ func computeFileEntries(dir string, names []string) ([]FileEntry, error) {
 }
 
 func hashFile(path string) (sha256sum, sha512sum string, err error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- callers pass either files written by this package or manifest paths validated by safeJoin and symlink-component resolution
 	if err != nil {
 		return "", "", err
 	}

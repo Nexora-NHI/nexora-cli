@@ -247,11 +247,10 @@ not be read as a complete assessment.
 ### Manual installation
 
 ```bash
-# Deterministic: pin the version
-VERSION=0.2.0 bash scripts/install.sh
-
-# Or latest (resolved version is printed so you can pin it)
-bash scripts/install.sh
+# The version is required and must be pinned. cosign must be installed:
+# the installer verifies the release signature before installing and
+# refuses unauthenticated artifacts.
+VERSION=0.2.1 bash scripts/install.sh
 ```
 
 ### GitLab CI

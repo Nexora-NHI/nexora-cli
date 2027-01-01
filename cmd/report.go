@@ -38,14 +38,15 @@ Example:
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		data, err := os.ReadFile(reportInput)
+		data, err := os.ReadFile(reportInput) // #nosec G304 -- operator-specified --input file; reading it is the command's purpose
 		if err != nil {
 			return fmt.Errorf("read input: %w", err)
 		}
 
 		var jsonReport struct {
-			ScanID   string            `json:"scan_id"`
-			Findings []finding.Finding `json:"findings"`
+			ScanID   string               `json:"scan_id"`
+			Coverage finding.ScanCoverage `json:"coverage"`
+			Findings []finding.Finding    `json:"findings"`
 		}
 		if err := json.Unmarshal(data, &jsonReport); err != nil {
 			return fmt.Errorf("parse input JSON: %w", err)
@@ -61,7 +62,7 @@ Example:
 			findings = finding.Filter(findings, threshold)
 		}
 
-		return writeFindings(cmd, findings, reportFormat, reportOutput, reportBundle, jsonReport.ScanID)
+		return writeFindings(cmd, findings, reportFormat, reportOutput, reportBundle, jsonReport.ScanID, jsonReport.Coverage)
 	},
 }
 
@@ -74,18 +75,18 @@ func init() {
 	reportCmd.Flags().StringVar(&reportSeverity, "severity", "", "filter to minimum severity: info|low|medium|high|critical")
 }
 
-func writeFindings(cmd *cobra.Command, findings []finding.Finding, format, outputPath, bundlePath, scanID string) error {
+func writeFindings(cmd *cobra.Command, findings []finding.Finding, format, outputPath, bundlePath, scanID string, cov finding.ScanCoverage) error {
 	if scanID == "" {
 		scanID = uuid.New().String()
 	}
 
 	if bundlePath != "" {
-		return bundle.Write(bundlePath, scanID, version.Version, findings)
+		return bundle.Write(bundlePath, scanID, version.Version, findings, cov)
 	}
 
 	var w io.Writer
 	if outputPath != "" {
-		f, err := os.Create(outputPath)
+		f, err := os.Create(outputPath) // #nosec G304 -- operator-specified --output file; creating it is the command's purpose
 		if err != nil {
 			return fmt.Errorf("create output file: %w", err)
 		}
@@ -97,9 +98,9 @@ func writeFindings(cmd *cobra.Command, findings []finding.Finding, format, outpu
 
 	switch format {
 	case "json":
-		return output.WriteJSON(w, scanID, version.Version, findings)
+		return output.WriteJSON(w, scanID, version.Version, findings, cov)
 	case "sarif":
-		return output.WriteSARIF(w, version.Version, findings)
+		return output.WriteSARIF(w, version.Version, findings, cov)
 	case "ocsf":
 		return output.WriteOCSF(w, version.Version, findings)
 	default:

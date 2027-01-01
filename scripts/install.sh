@@ -24,18 +24,19 @@ case "$ARCH" in
     ;;
 esac
 
-# VERSION may be set explicitly for a deterministic install. Without it the
-# latest release is used, which is convenient but not reproducible — the
-# resolved version is always printed so it can be pinned afterwards.
+# VERSION must be set explicitly. Resolving "latest" silently is not
+# reproducible and undermines every verification step below: authenticity
+# checks are only meaningful against a version the operator chose.
 if [[ -z "${VERSION:-}" ]]; then
-  VERSION="$(curl -sSf "https://api.github.com/repos/${REPO}/releases/latest" | grep '"tag_name"' | sed -E 's/.*"v([^"]+)".*/\1/')"
-  if [[ -z "$VERSION" ]]; then
-    echo "Could not determine latest version" >&2
-    exit 2
-  fi
-  echo "No VERSION set; resolved latest release: v${VERSION} (pin it with VERSION=${VERSION})"
+  echo "VERSION is required. Example: VERSION=0.2.1 ./install.sh" >&2
+  echo "See https://github.com/${REPO}/releases for published versions." >&2
+  exit 2
 fi
 VERSION="${VERSION#v}"
+if ! echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  echo "VERSION must be a release version like 0.2.1, got: $VERSION" >&2
+  exit 2
+fi
 
 TAG="v${VERSION}"
 TARBALL="nexora-cli_${VERSION}_${OS}_${ARCH}.tar.gz"
@@ -51,30 +52,36 @@ curl -sSfL "${BASE}/checksums.txt" -o "${TMP}/checksums.txt"
 cd "$TMP"
 # The checksum file and the tarball come from the same release, so this
 # detects corruption and incomplete downloads but does not by itself prove
-# publisher authenticity. Signature verification below closes that gap when
-# cosign is installed.
+# publisher authenticity. Mandatory signature verification below closes
+# that gap.
 grep -F "$TARBALL" checksums.txt | sha256sum -c - || {
   echo "Checksum verification failed for ${TARBALL}" >&2
   exit 2
 }
 
-if command -v cosign >/dev/null 2>&1; then
-  if curl -sSfL "${BASE}/checksums.txt.sig" -o "checksums.txt.sig" 2>/dev/null; then
-    cosign verify-blob \
-      --bundle "checksums.txt.sig" \
-      --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-      --certificate-identity-regexp "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/" \
-      "checksums.txt" || {
-      echo "Signature verification failed for checksums.txt" >&2
-      exit 2
-    }
-    echo "Release signature verified"
-  else
-    echo "WARNING: no signature asset in this release; proceeding with checksum verification only" >&2
-  fi
-else
-  echo "cosign not installed; proceeding with checksum verification only" >&2
+# Signature verification is mandatory. Keyless verification binds the
+# checksum file to the repository's release workflow identity; the checksum
+# alone proves consistency, not publisher authenticity. Missing cosign or a
+# missing signature asset aborts the install — never a silent downgrade.
+if ! command -v cosign >/dev/null 2>&1; then
+  echo "cosign is required for release verification but is not installed." >&2
+  echo "Install it from https://github.com/sigstore/cosign" >&2
+  exit 2
 fi
+if ! curl -sSfL "${BASE}/checksums.txt.sig" -o "checksums.txt.sig"; then
+  echo "Release ${TAG} has no checksums.txt.sig signature asset." >&2
+  echo "Refusing to install an unauthenticated artifact." >&2
+  exit 2
+fi
+cosign verify-blob \
+  --bundle "checksums.txt.sig" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  --certificate-identity-regexp "https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/" \
+  "checksums.txt" || {
+  echo "Signature verification failed for checksums.txt" >&2
+  exit 2
+}
+echo "Release signature verified"
 
 tar xzf "$TARBALL"
 

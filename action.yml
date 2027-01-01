@@ -35,7 +35,7 @@ inputs:
   cli-version:
     description: 'Nexora CLI version to install. Must match a published release.'
     required: false
-    default: '0.2.0'
+    default: '0.2.1'
   github-token:
     description: 'Optional: GitHub token (fine-grained) for org scans; defaults to runner GITHUB_TOKEN if not set'
     required: false
@@ -59,7 +59,7 @@ runs:
           v*) echo "cli-version must not include the v prefix" >&2; exit 2 ;;
         esac
         if ! echo "$CLI_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-          echo "cli-version must be a release version like 0.2.0" >&2
+          echo "cli-version must be a release version like 0.2.1" >&2
           exit 2
         fi
 
@@ -94,22 +94,31 @@ runs:
           exit 2
         }
 
-        # When cosign is available, additionally verify the release signature
-        # on the checksum file. Keyless verification binds the artifact to the
-        # repository's release workflow identity.
-        if command -v cosign >/dev/null 2>&1 && curl -sSfL "${BASE}/checksums.txt.sig" -o "${TMP}/checksums.txt.sig" 2>/dev/null; then
-          cosign verify-blob \
-            --bundle "${TMP}/checksums.txt.sig" \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-identity-regexp "https://github.com/Nexora-NHI/nexora-cli/.github/workflows/release.yml@refs/tags/" \
-            "${TMP}/checksums.txt" || {
-            echo "Signature verification failed for checksums.txt" >&2
-            exit 2
-          }
-          echo "Release signature verified"
-        else
-          echo "cosign not available or no signature asset; proceeding with checksum verification only" >&2
+        # Signature verification is mandatory. Keyless verification binds the
+        # checksum file to this repository's release workflow identity; without
+        # it the checksum only proves consistency with whatever was published,
+        # not who published it. Missing cosign or a missing signature asset is
+        # an install failure, never a silent downgrade.
+        if ! command -v cosign >/dev/null 2>&1; then
+          echo "cosign is required for release verification but is not installed." >&2
+          echo "GitHub-hosted runners ship cosign; on self-hosted runners install it" >&2
+          echo "from https://github.com/sigstore/cosign or use sigstore/cosign-installer." >&2
+          exit 2
         fi
+        if ! curl -sSfL "${BASE}/checksums.txt.sig" -o "${TMP}/checksums.txt.sig"; then
+          echo "Release ${TAG} has no checksums.txt.sig signature asset." >&2
+          echo "Refusing to install an unauthenticated artifact." >&2
+          exit 2
+        fi
+        cosign verify-blob \
+          --bundle "${TMP}/checksums.txt.sig" \
+          --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+          --certificate-identity-regexp "https://github.com/Nexora-NHI/nexora-cli/.github/workflows/release.yml@refs/tags/" \
+          "${TMP}/checksums.txt" || {
+          echo "Signature verification failed for checksums.txt" >&2
+          exit 2
+        }
+        echo "Release signature verified"
 
         tar xzf "$TARBALL"
         INSTALL_DIR="$HOME/.local/bin"
@@ -131,6 +140,7 @@ runs:
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
         SCAN_OUTPUT: ${{ inputs.output }}
         INPUT_GH_TOKEN: ${{ inputs.github-token }}
+        RUNNER_GH_TOKEN: ${{ github.token }}
         REPOSITORY_OWNER: ${{ github.repository_owner }}
       run: |
         set -euo pipefail
@@ -140,8 +150,12 @@ runs:
           *) echo "Unsupported scan type: $SCAN_TYPE" >&2; exit 2 ;;
         esac
 
+        # Documented token fallback: an explicit input wins; otherwise the
+        # runner's token is used so org scans work without extra config.
         if [ -n "$INPUT_GH_TOKEN" ]; then
           export GITHUB_TOKEN="$INPUT_GH_TOKEN"
+        else
+          export GITHUB_TOKEN="$RUNNER_GH_TOKEN"
         fi
 
         args=(
@@ -168,17 +182,46 @@ runs:
         # (incomplete scan) all mean the scan ran and produced output.
         # 2 means execution failure — there may be nothing valid to upload.
         echo "scan_exit=$SCAN_EXIT" >> "$GITHUB_ENV"
-        if [ "$SCAN_EXIT" -eq 2 ]; then
-          echo "Scan execution failed" >&2
-          exit 2
-        fi
-        if [ "$SCAN_EXIT" -eq 3 ]; then
-          echo "::warning::Scan incomplete: some inputs could not be analyzed. Results are partial."
-        fi
+        case "$SCAN_EXIT" in
+          0|1) ;;
+          2)
+            echo "Scan execution failed" >&2
+            exit 2
+            ;;
+          3)
+            echo "::warning::Scan incomplete: some inputs could not be analyzed. Results are partial."
+            ;;
+          *)
+            echo "Unexpected nexora exit code $SCAN_EXIT - output cannot be trusted." >&2
+            exit 2
+            ;;
+        esac
 
     # Stage 2 of 3: publish findings even when blocking violations exist.
-    - name: Upload SARIF to GitHub Code Scanning
+    # Upload only output that this execution verifiably produced: the file
+    # must exist, be non-empty, and parse as a SARIF log with a runs array.
+    # A stale file from a previous run or a partial write must never reach
+    # Code Scanning as if it were the current assessment.
+    - name: Validate scan output
       if: always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif'
+      shell: bash
+      env:
+        SCAN_OUTPUT: ${{ inputs.output }}
+      run: |
+        set -euo pipefail
+        VALID=false
+        if [ -f "$SCAN_OUTPUT" ] && [ -s "$SCAN_OUTPUT" ]; then
+          if python3 -c "import json,sys; doc=json.load(open(sys.argv[1],encoding='utf-8')); runs=doc.get('runs'); sys.exit(0 if isinstance(runs,list) and len(runs)>0 else 1)" "$SCAN_OUTPUT" 2>/dev/null; then
+            VALID=true
+          fi
+        fi
+        if [ "$VALID" != "true" ]; then
+          echo "::warning::No valid SARIF output from this execution at '$SCAN_OUTPUT'; skipping upload."
+        fi
+        echo "sarif_valid=$VALID" >> "$GITHUB_ENV"
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif' && env.sarif_valid == 'true'
       uses: github/codeql-action/upload-sarif@60168efe1c415ce0f5521ea06d5c2062adbeed1b # v3
       with:
         sarif_file: ${{ inputs.output }}

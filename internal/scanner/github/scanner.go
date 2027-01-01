@@ -67,7 +67,7 @@ func (s *Scanner) ScanFile(filePath string) ([]finding.Finding, error) {
 		return nil, fmt.Errorf("file size %d bytes exceeds limit, not analyzed", info.Size())
 	}
 
-	data, err := os.ReadFile(filePath)
+	data, err := os.ReadFile(filePath) // #nosec G304 -- filePath is the operator-specified scan target; reading it is this tool's documented purpose
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", filePath, err)
 	}

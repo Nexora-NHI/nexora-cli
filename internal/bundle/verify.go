@@ -55,7 +55,7 @@ func safeJoin(dir, name string) (string, error) {
 
 func Verify(dir string) ([]VerifyResult, error) {
 	manifestPath := filepath.Join(dir, "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) // #nosec G304 -- constant filename inside the operator-specified bundle directory
 	if err != nil {
 		return nil, fmt.Errorf("read manifest.json: %w", err)
 	}
@@ -75,6 +75,18 @@ func Verify(dir string) ([]VerifyResult, error) {
 		seen[entry.Name] = true
 	}
 
+	// An empty manifest verifies nothing: integrity evidence with no
+	// entries is not evidence. Likewise a bundle missing its mandatory
+	// artifacts is structurally incomplete regardless of hashing.
+	if len(manifest.Files) == 0 {
+		return nil, fmt.Errorf("manifest contains no file entries")
+	}
+	for _, required := range []string{"findings.json", "findings.sarif", "findings.ocsf.jsonl", "scan-metadata.json"} {
+		if !seen[required] {
+			return nil, fmt.Errorf("manifest is missing mandatory entry %q", required)
+		}
+	}
+
 	results := make([]VerifyResult, 0, len(manifest.Files)+1)
 
 	for _, entry := range manifest.Files {
@@ -87,15 +99,24 @@ func Verify(dir string) ([]VerifyResult, error) {
 			})
 			continue
 		}
-		// hashFile follows symlinks. A symlink inside the bundle pointing
-		// outside it would defeat the directory confinement above, so the
-		// entry itself must be a regular file.
-		info, statErr := os.Lstat(path)
-		if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		// hashFile follows symlinks. Any symlink in the path — the entry
+		// itself or an intermediate directory component — could escape the
+		// bundle directory and defeat confinement, so every component must
+		// be resolved and the final entry must be a regular file.
+		if reason := checkNoSymlinkComponents(dir, path); reason != "" {
 			results = append(results, VerifyResult{
 				File:   entry.Name,
 				Passed: false,
-				Reason: "symlink entries are not accepted",
+				Reason: reason,
+			})
+			continue
+		}
+		info, statErr := os.Lstat(path)
+		if statErr == nil && !info.Mode().IsRegular() {
+			results = append(results, VerifyResult{
+				File:   entry.Name,
+				Passed: false,
+				Reason: "entry is not a regular file",
 			})
 			continue
 		}
@@ -153,4 +174,27 @@ func Verify(dir string) ([]VerifyResult, error) {
 	}
 
 	return results, nil
+}
+
+// checkNoSymlinkComponents walks every path component between dir and path
+// and rejects the entry if any of them is a symlink. Lstat on the final
+// path alone is insufficient: a symlinked intermediate directory silently
+// redirects the resolution outside the bundle.
+func checkNoSymlinkComponents(dir, path string) string {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "path escapes bundle directory"
+	}
+	current := dir
+	for _, component := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, component)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return "" // missing components are reported by the hash step
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "symlink path components are not accepted"
+		}
+	}
+	return ""
 }
