@@ -49,3 +49,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COSIGN_EXPERIMENTAL: "1"
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+  # Release gate: download the exact artifacts just published, authenticate
+  # them the same way the Marketplace action and install.sh do, and exercise
+  # the exit-code contract on the published binary. If this job fails the
+  # release is known-bad and must not be announced or consumed.
+  verify-release:
+    name: Verify published artifact
+    needs: release
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
+
+      - name: Run release gate
+        env:
+          TAG: ${{ github.ref_name }}
+        run: bash scripts/release-gate.sh

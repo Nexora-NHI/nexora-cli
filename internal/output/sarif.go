@@ -21,8 +21,9 @@ type sarifLog struct {
 }
 
 type sarifRun struct {
-	Tool    sarifTool     `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Tool       sarifTool      `json:"tool"`
+	Results    []sarifResult  `json:"results"`
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
 type sarifTool struct {
@@ -74,7 +75,7 @@ type sarifRegion struct {
 	EndLine   int `json:"endLine,omitempty"`
 }
 
-func WriteSARIF(w io.Writer, toolVersion string, findings []finding.Finding) error {
+func WriteSARIF(w io.Writer, toolVersion string, findings []finding.Finding, cov finding.ScanCoverage) error {
 	rulesMap := make(map[string]sarifRule)
 	for _, f := range findings {
 		if _, exists := rulesMap[f.RuleID]; !exists {
@@ -156,6 +157,15 @@ func WriteSARIF(w io.Writer, toolVersion string, findings []finding.Finding) err
 					},
 				},
 				Results: results,
+				Properties: map[string]any{
+					"coverage": map[string]any{
+						"discovered": cov.Discovered,
+						"analyzed":   cov.Analyzed,
+						"failed":     cov.Failed,
+						"status":     cov.Status(),
+						"issues":     cov.Issues,
+					},
+				},
 			},
 		},
 	}

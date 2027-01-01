@@ -49,7 +49,7 @@ var scanK8sCmd = &cobra.Command{
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, k8sThreshold)
 
-		return finishScan(cmd, filtered, cov, k8sFailOnSev, k8sFormat, k8sOutput, "")
+		return finishScan(cmd, filtered, findings, cov, k8sFailOnSev, k8sFormat, k8sOutput, "")
 	},
 }
 

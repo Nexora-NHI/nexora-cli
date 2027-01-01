@@ -59,7 +59,7 @@ func TestWriteTable_WithFindings(t *testing.T) {
 
 func TestWriteJSON_Structure(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteJSON(&buf, "scan-123", "v0.1.0", testFindings)
+	err := WriteJSON(&buf, "scan-123", "v0.1.0", testFindings, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	var report JSONReport
@@ -73,7 +73,7 @@ func TestWriteJSON_Structure(t *testing.T) {
 
 func TestWriteJSON_EmptyFindings(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteJSON(&buf, "scan-empty", "v0.1.0", nil)
+	err := WriteJSON(&buf, "scan-empty", "v0.1.0", nil, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	var report JSONReport
@@ -83,7 +83,7 @@ func TestWriteJSON_EmptyFindings(t *testing.T) {
 
 func TestWriteSARIF_ValidStructure(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteSARIF(&buf, "v0.1.0", testFindings)
+	err := WriteSARIF(&buf, "v0.1.0", testFindings, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	var sarif map[string]interface{}
@@ -100,7 +100,7 @@ func TestWriteSARIF_ValidStructure(t *testing.T) {
 
 func TestWriteSARIF_LevelMapping(t *testing.T) {
 	var buf bytes.Buffer
-	err := WriteSARIF(&buf, "v0.1.0", testFindings)
+	err := WriteSARIF(&buf, "v0.1.0", testFindings, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	var sarif map[string]interface{}
@@ -130,7 +130,7 @@ func TestWriteSARIF_RedactsEvidence(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	err := WriteSARIF(&buf, "v0.1.0", findings)
+	err := WriteSARIF(&buf, "v0.1.0", findings, finding.ScanCoverage{})
 	require.NoError(t, err)
 	assert.NotContains(t, buf.String(), "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij")
 	assert.Contains(t, buf.String(), "REDACTED")
@@ -190,7 +190,7 @@ func TestWriteSARIF_RulesAreSorted(t *testing.T) {
 		{RuleID: "NXR-IAC-001", Severity: finding.SeverityCritical, Title: "IAC rule", FilePath: "c.tf", LineStart: 1},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings))
+	require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings, finding.ScanCoverage{}))
 
 	var log map[string]interface{}
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &log))
@@ -223,7 +223,7 @@ func TestWriteSARIF_URIIsRelative(t *testing.T) {
 			{RuleID: "NXR-GH-001", Severity: finding.SeverityHigh, Title: "T", FilePath: tc.input, LineStart: 1},
 		}
 		var buf bytes.Buffer
-		require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings))
+		require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings, finding.ScanCoverage{}))
 
 		var log map[string]interface{}
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &log))
@@ -251,14 +251,14 @@ func TestWriteSARIF_MessageTextRedacted(t *testing.T) {
 		},
 	}
 	var buf bytes.Buffer
-	require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings))
+	require.NoError(t, WriteSARIF(&buf, "v0.1.0", findings, finding.ScanCoverage{}))
 	assert.NotContains(t, buf.String(), "AKIAIOSFODNN7EXAMPLE")
 	assert.Contains(t, buf.String(), "REDACTED")
 }
 
 func TestWriteSARIF_ToolMetadataNotRedacted(t *testing.T) {
 	var buf bytes.Buffer
-	require.NoError(t, WriteSARIF(&buf, "v0.1.0", testFindings))
+	require.NoError(t, WriteSARIF(&buf, "v0.1.0", testFindings, finding.ScanCoverage{}))
 
 	out := buf.String()
 	assert.Contains(t, out, `"name": "nexora-cli"`, "tool name must not be redacted")

@@ -26,7 +26,7 @@ func TestWriteAndVerify(t *testing.T) {
 		},
 	}
 
-	err := Write(dir, "test-scan-id", "dev", findings)
+	err := Write(dir, "test-scan-id", "dev", findings, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	for _, name := range []string{"findings.json", "findings.sarif", "findings.ocsf.jsonl", "scan-metadata.json", "manifest.json"} {
@@ -43,7 +43,7 @@ func TestWriteAndVerify(t *testing.T) {
 
 func TestVerify_TamperedFile(t *testing.T) {
 	dir := t.TempDir()
-	err := Write(dir, "test-scan-id", "dev", nil)
+	err := Write(dir, "test-scan-id", "dev", nil, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	err = os.WriteFile(filepath.Join(dir, "findings.json"), []byte("tampered"), 0o600)
@@ -63,7 +63,7 @@ func TestVerify_TamperedFile(t *testing.T) {
 
 func TestManifestHasRequiredFields(t *testing.T) {
 	dir := t.TempDir()
-	err := Write(dir, "", "dev", nil)
+	err := Write(dir, "", "dev", nil, finding.ScanCoverage{})
 	require.NoError(t, err)
 
 	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
@@ -78,26 +78,35 @@ func TestManifestHasRequiredFields(t *testing.T) {
 }
 
 func TestVerifyRejectsPathTraversal(t *testing.T) {
+	// Build a genuine bundle so the mandatory-entry set is satisfied, then
+	// inject traversal entries into its manifest.
 	dir := t.TempDir()
-	m := Manifest{
-		ScanID:           "test",
-		ScanTimestampUTC: "2024-01-01T00:00:00Z",
-		Files: []FileEntry{
-			{Name: "../../../etc/passwd", SHA256: "x", SHA512: "y"},
-			{Name: `..\..\evil`, SHA256: "x", SHA512: "y"},
-		},
-		FilesRootHash: "z",
-	}
-	data, err := json.Marshal(m)
+	require.NoError(t, Write(dir, "test-scan-id", "dev", nil, finding.ScanCoverage{}))
+
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600))
+	var m Manifest
+	require.NoError(t, json.Unmarshal(data, &m))
+
+	m.Files = append(m.Files,
+		FileEntry{Name: "../../../etc/passwd", SHA256: "x", SHA512: "y"},
+		FileEntry{Name: `..\..\evil`, SHA256: "x", SHA512: "y"},
+	)
+	m.FilesRootHash, err = computeRootHash(m.Files)
+	require.NoError(t, err)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), out, 0o600))
+
 	results, err := Verify(dir)
 	require.NoError(t, err)
+	traversalSeen := 0
 	for _, r := range results {
-		if r.File == "manifest.json (root hash)" {
-			continue
+		if r.File == "../../../etc/passwd" || r.File == `..\..\evil` {
+			traversalSeen++
+			assert.False(t, r.Passed)
+			assert.Contains(t, r.Reason, "invalid file name", "traversal entries must be rejected, got: %s", r.Reason)
 		}
-		assert.False(t, r.Passed)
-		assert.Contains(t, r.Reason, "invalid file name", "traversal entries must be rejected, got: %s", r.Reason)
 	}
+	assert.Equal(t, 2, traversalSeen, "both traversal entries must produce results")
 }

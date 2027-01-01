@@ -49,7 +49,7 @@ var scanIaCCmd = &cobra.Command{
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, iacThreshold)
 
-		return finishScan(cmd, filtered, cov, iacFailOnSev, iacFormat, iacOutput, "")
+		return finishScan(cmd, filtered, findings, cov, iacFailOnSev, iacFormat, iacOutput, "")
 	},
 }
 

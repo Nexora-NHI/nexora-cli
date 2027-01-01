@@ -55,7 +55,7 @@ For scanning a live GitHub organisation via the API, use: nexora scan github`,
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, wfThreshold)
 
-		return finishScan(cmd, filtered, cov, wfFailOnSev, wfFormat, wfOutput, wfBundle)
+		return finishScan(cmd, filtered, findings, cov, wfFailOnSev, wfFormat, wfOutput, wfBundle)
 	},
 }
 
