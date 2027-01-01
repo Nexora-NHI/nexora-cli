@@ -211,18 +211,47 @@ nexora scan workflows --path ./ --format ocsf       # OCSF, for SIEM integration
 
 ### GitHub Actions
 
+Use the Marketplace action. Pin it to a tag or commit SHA: the installation
+logic is embedded in the action itself, and it installs exactly the CLI
+version declared in its `cli-version` input, with checksum verification and
+cosign signature verification when available.
+
 ```yaml
-- name: Install nexora-cli
-  run: |
-    bash -c "$(curl -sSfL https://raw.githubusercontent.com/Nexora-NHI/nexora-cli/main/scripts/install.sh)"
-
 - name: Scan NHI risks
-  run: nexora scan workflows --path .github/workflows/ --format sarif --output nexora.sarif
-
-- name: Upload to Code Scanning
-  uses: github/codeql-action/upload-sarif@v3
+  uses: Nexora-NHI/nexora-cli@v0.2.0
   with:
-    sarif_file: nexora.sarif
+    scan-type: workflows
+    path: .github/workflows/
+    severity: low
+    fail-on: high
+```
+
+The action runs in three ordered stages — scan, SARIF upload, policy
+enforcement — so findings are always published to Code Scanning even when
+they fail the build.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Scan complete, no findings at or above `--fail-on` |
+| 1 | Scan complete, blocking findings present |
+| 2 | Invalid arguments or execution failure |
+| 3 | Scan incomplete: some inputs could not be analyzed |
+
+`--severity` controls what is reported. `--fail-on` controls what fails the
+build. Use `--fail-on never` to report everything and fail nothing. An
+incomplete scan exits 3 regardless of findings, because partial results must
+not be read as a complete assessment.
+
+### Manual installation
+
+```bash
+# Deterministic: pin the version
+VERSION=0.2.0 bash scripts/install.sh
+
+# Or latest (resolved version is printed so you can pin it)
+bash scripts/install.sh
 ```
 
 ### GitLab CI

@@ -23,8 +23,10 @@ var (
 	ghFormat    string
 	ghOutput    string
 	ghSeverity  string
+	ghFailOn    string
 	ghBundle    string
 	ghThreshold finding.Severity
+	ghFailOnSev finding.Severity
 )
 
 var scanGitHubCmd = &cobra.Command{
@@ -55,6 +57,11 @@ This is the ONLY command that makes network calls.`,
 			return fmt.Errorf("invalid --severity: %w", err)
 		}
 		ghThreshold = sev
+		failOn, err := parseFailOnFlag(ghFailOn)
+		if err != nil {
+			return fmt.Errorf("invalid --fail-on: %w", err)
+		}
+		ghFailOnSev = failOn
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -86,6 +93,7 @@ This is the ONLY command that makes network calls.`,
 
 		scanner := ghscanner.New()
 		var allFindings []finding.Finding
+		var cov finding.ScanCoverage
 
 		for _, repoFullName := range repos {
 			owner, repoName, err := splitRepo(repoFullName)
@@ -101,7 +109,13 @@ This is the ONLY command that makes network calls.`,
 				if errors.As(err, &rle) {
 					return fmt.Errorf("GitHub API rate limit exceeded: resets at %s", rle.Rate.Reset.Time)
 				}
-				log.Warn().Err(err).Str("repo", repoFullName).Msg("cannot list workflows, skipping")
+				// A 404 here means the repository has no workflows directory:
+				// that is a successfully assessed absence, not a failure.
+				var ghErr *gogithub.ErrorResponse
+				if errors.As(err, &ghErr) && ghErr.Response != nil && ghErr.Response.StatusCode == 404 {
+					continue
+				}
+				cov.RecordFailure(repoFullName, fmt.Sprintf("cannot list workflows: %v", err))
 				continue
 			}
 
@@ -114,24 +128,26 @@ This is the ONLY command that makes network calls.`,
 					continue
 				}
 
+				filePath := fmt.Sprintf("%s/%s", repoFullName, item.GetPath())
+
 				fileContent, _, _, err := client.Repositories.GetContents(ctx, owner, repoName, item.GetPath(), nil)
 				if err != nil {
-					log.Warn().Err(err).Str("file", item.GetPath()).Msg("cannot fetch file, skipping")
+					cov.RecordFailure(filePath, fmt.Sprintf("cannot fetch file: %v", err))
 					continue
 				}
 
 				content, err := fileContent.GetContent()
 				if err != nil {
-					log.Warn().Err(err).Str("file", item.GetPath()).Msg("cannot decode file content, skipping")
+					cov.RecordFailure(filePath, fmt.Sprintf("cannot decode file content: %v", err))
 					continue
 				}
 
-				filePath := fmt.Sprintf("%s/%s", repoFullName, item.GetPath())
 				findings, err := scanner.ScanBytes([]byte(content), filePath)
 				if err != nil {
-					log.Warn().Err(err).Str("file", filePath).Msg("scan error")
+					cov.RecordFailure(filePath, err.Error())
 					continue
 				}
+				cov.RecordSuccess()
 				allFindings = append(allFindings, findings...)
 			}
 		}
@@ -139,14 +155,7 @@ This is the ONLY command that makes network calls.`,
 		finding.Sort(allFindings)
 		filtered := finding.Filter(allFindings, ghThreshold)
 
-		if err := writeFindings(cmd, filtered, ghFormat, ghOutput, ghBundle, ""); err != nil {
-			return err
-		}
-
-		if len(filtered) > 0 {
-			os.Exit(1)
-		}
-		return nil
+		return finishScan(cmd, filtered, cov, ghFailOnSev, ghFormat, ghOutput, ghBundle)
 	},
 }
 
@@ -165,6 +174,7 @@ func init() {
 	scanGitHubCmd.Flags().StringVar(&ghToken, "token", "", "GitHub token (or set GITHUB_TOKEN)")
 	scanGitHubCmd.Flags().StringVar(&ghFormat, "format", "table", "output format: table|json|sarif|ocsf")
 	scanGitHubCmd.Flags().StringVar(&ghOutput, "output", "", "write output to file (default: stdout)")
-	scanGitHubCmd.Flags().StringVar(&ghSeverity, "severity", "info", "minimum severity threshold: info|low|medium|high|critical")
+	scanGitHubCmd.Flags().StringVar(&ghSeverity, "severity", "info", "minimum severity to report: info|low|medium|high|critical")
+	scanGitHubCmd.Flags().StringVar(&ghFailOn, "fail-on", "high", "minimum severity that fails the scan: info|low|medium|high|critical|never")
 	scanGitHubCmd.Flags().StringVar(&ghBundle, "bundle", "", "create integrity-checked evidence bundle in this directory")
 }

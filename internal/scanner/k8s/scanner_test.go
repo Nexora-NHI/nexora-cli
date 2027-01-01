@@ -1,6 +1,8 @@
 package k8s
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,9 +85,29 @@ metadata:
 	assert.True(t, hasRuleID(findings, "NXR-K8S-001"))
 }
 
-func TestScanBytes_InvalidYAML_NoError(t *testing.T) {
+func TestScanBytes_InvalidYAML_ReturnsError(t *testing.T) {
+	// A file that cannot be parsed was not scanned. Returning success here
+	// would make an unreadable file indistinguishable from a clean one.
 	s := New()
-	findings, err := s.ScanBytes([]byte("{{{{invalid"), "bad.yaml")
+	_, err := s.ScanBytes([]byte("{{{{invalid"), "bad.yaml")
+	require.Error(t, err)
+}
+
+func TestScanPathC_CoverageTracksFailures(t *testing.T) {
+	dir := t.TempDir()
+	good := []byte("name: x\n")
+	bad := []byte("{{{{invalid")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "good.yml"), good, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bad.yml"), bad, 0600))
+
+	s := New()
+	_, cov, err := s.ScanPathC(dir)
 	require.NoError(t, err)
-	assert.Empty(t, findings)
+	assert.Equal(t, 2, cov.Discovered)
+	assert.Equal(t, 1, cov.Analyzed)
+	assert.Equal(t, 1, cov.Failed)
+	assert.False(t, cov.Complete())
+	assert.Equal(t, "partial", cov.Status())
+	require.Len(t, cov.Issues, 1)
+	assert.Contains(t, cov.Issues[0].Scope, "bad.yml")
 }

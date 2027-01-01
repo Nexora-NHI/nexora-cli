@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -15,7 +14,9 @@ var (
 	k8sFormat    string
 	k8sOutput    string
 	k8sSeverity  string
+	k8sFailOn    string
 	k8sThreshold finding.Severity
+	k8sFailOnSev finding.Severity
 )
 
 var scanK8sCmd = &cobra.Command{
@@ -31,11 +32,16 @@ var scanK8sCmd = &cobra.Command{
 			return fmt.Errorf("invalid --severity: %w", err)
 		}
 		k8sThreshold = sev
+		failOn, err := parseFailOnFlag(k8sFailOn)
+		if err != nil {
+			return fmt.Errorf("invalid --fail-on: %w", err)
+		}
+		k8sFailOnSev = failOn
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scanner := k8sscanner.New()
-		findings, err := scanner.ScanPath(k8sPath)
+		findings, cov, err := scanner.ScanPathC(k8sPath)
 		if err != nil {
 			return fmt.Errorf("scan failed: %w", err)
 		}
@@ -43,14 +49,7 @@ var scanK8sCmd = &cobra.Command{
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, k8sThreshold)
 
-		if err := writeFindings(cmd, filtered, k8sFormat, k8sOutput, "", ""); err != nil {
-			return err
-		}
-
-		if len(filtered) > 0 {
-			os.Exit(1)
-		}
-		return nil
+		return finishScan(cmd, filtered, cov, k8sFailOnSev, k8sFormat, k8sOutput, "")
 	},
 }
 
@@ -59,5 +58,6 @@ func init() {
 	scanK8sCmd.Flags().StringVar(&k8sPath, "path", "", "path to Kubernetes manifests directory or file")
 	scanK8sCmd.Flags().StringVar(&k8sFormat, "format", "table", "output format: table|json|sarif|ocsf")
 	scanK8sCmd.Flags().StringVar(&k8sOutput, "output", "", "write output to file (default: stdout)")
-	scanK8sCmd.Flags().StringVar(&k8sSeverity, "severity", "info", "minimum severity threshold: info|low|medium|high|critical")
+	scanK8sCmd.Flags().StringVar(&k8sSeverity, "severity", "info", "minimum severity to report: info|low|medium|high|critical")
+	scanK8sCmd.Flags().StringVar(&k8sFailOn, "fail-on", "high", "minimum severity that fails the scan: info|low|medium|high|critical|never")
 }

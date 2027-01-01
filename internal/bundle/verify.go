@@ -53,6 +53,16 @@ func Verify(dir string) ([]VerifyResult, error) {
 		return nil, fmt.Errorf("parse manifest.json: %w", err)
 	}
 
+	// Duplicate entries undermine the root hash as an integrity aggregate:
+	// the same file would be verified twice while another is silently absent.
+	seen := make(map[string]bool, len(manifest.Files))
+	for _, entry := range manifest.Files {
+		if seen[entry.Name] {
+			return nil, fmt.Errorf("duplicate manifest entry %q", entry.Name)
+		}
+		seen[entry.Name] = true
+	}
+
 	results := make([]VerifyResult, 0, len(manifest.Files)+1)
 
 	for _, entry := range manifest.Files {
@@ -65,6 +75,19 @@ func Verify(dir string) ([]VerifyResult, error) {
 			})
 			continue
 		}
+		// hashFile follows symlinks. A symlink inside the bundle pointing
+		// outside it would defeat the directory confinement above, so the
+		// entry itself must be a regular file.
+		info, statErr := os.Lstat(path)
+		if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			results = append(results, VerifyResult{
+				File:   entry.Name,
+				Passed: false,
+				Reason: "symlink entries are not accepted",
+			})
+			continue
+		}
+
 		actual256, actual512, err := hashFile(path)
 		if err != nil {
 			results = append(results, VerifyResult{

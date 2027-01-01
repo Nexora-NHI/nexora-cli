@@ -13,9 +13,13 @@ inputs:
     required: false
     default: '.'
   severity:
-    description: 'Minimum severity threshold (LOW, MEDIUM, HIGH, CRITICAL)'
+    description: 'Minimum severity to report (info, low, medium, high, critical)'
     required: false
-    default: 'MEDIUM'
+    default: 'low'
+  fail-on:
+    description: 'Minimum severity that fails the build (info, low, medium, high, critical, never)'
+    required: false
+    default: 'high'
   format:
     description: 'Output format (table, json, sarif, ocsf)'
     required: false
@@ -28,7 +32,10 @@ inputs:
     description: 'Automatically upload SARIF to GitHub Code Scanning'
     required: false
     default: 'true'
-
+  cli-version:
+    description: 'Nexora CLI version to install. Must match a published release.'
+    required: false
+    default: '0.2.0'
   github-token:
     description: 'Optional: GitHub token (fine-grained) for org scans; defaults to runner GITHUB_TOKEN if not set'
     required: false
@@ -37,29 +44,165 @@ inputs:
 runs:
   using: 'composite'
   steps:
+    # The installation logic is embedded in this action rather than pulled
+    # from the repository main branch at runtime. Users who pin this action
+    # to a tag or SHA get exactly the installation behavior reviewed at that
+    # ref, installing exactly the CLI version declared in cli-version.
     - name: Install Nexora CLI
       shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli-version }}
       run: |
-        export INSTALL_DIR="$HOME/.local/bin"
-        mkdir -p "$INSTALL_DIR"
-        bash -c "$(curl -sSfL https://raw.githubusercontent.com/Nexora-NHI/nexora-cli/main/scripts/install.sh)"
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        nexora version
+        set -euo pipefail
 
-    - name: Run Nexora Scan
-      shell: bash
-      run: |
-        if [ "${{ inputs.scan-type }}" = "github" ]; then
-          if [ -n "${{ inputs.github-token }}" ]; then
-            export GITHUB_TOKEN="${{ inputs.github-token }}"
-          fi
-          nexora scan github --org ${{ github.repository_owner }} --severity ${{ inputs.severity }} --format ${{ inputs.format }} --output ${{ inputs.output }}
-        else
-          nexora scan ${{ inputs.scan-type }} --path ${{ inputs.path }} --severity ${{ inputs.severity }} --format ${{ inputs.format }} --output ${{ inputs.output }}
+        case "$CLI_VERSION" in
+          v*) echo "cli-version must not include the v prefix" >&2; exit 2 ;;
+        esac
+        if ! echo "$CLI_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          echo "cli-version must be a release version like 0.2.0" >&2
+          exit 2
         fi
 
+        OS=$(uname -s | tr '[:upper:]' '[:lower:]')
+        ARCH=$(uname -m)
+        case "$ARCH" in
+          x86_64)  ARCH="amd64" ;;
+          aarch64|arm64) ARCH="arm64" ;;
+          *) echo "Unsupported architecture: $ARCH" >&2; exit 2 ;;
+        esac
+        case "$OS" in
+          linux|darwin) ;;
+          *) echo "Unsupported OS: $OS" >&2; exit 2 ;;
+        esac
+
+        TMP=$(mktemp -d)
+        trap 'rm -rf "$TMP"' EXIT
+
+        TAG="v${CLI_VERSION}"
+        TARBALL="nexora-cli_${CLI_VERSION}_${OS}_${ARCH}.tar.gz"
+        BASE="https://github.com/Nexora-NHI/nexora-cli/releases/download/${TAG}"
+
+        echo "Downloading nexora-cli ${TAG} for ${OS}/${ARCH}"
+        curl -sSfL "${BASE}/${TARBALL}" -o "${TMP}/${TARBALL}"
+        curl -sSfL "${BASE}/checksums.txt" -o "${TMP}/checksums.txt"
+
+        cd "$TMP"
+        # Verify the archive checksum before extraction. A missing or
+        # mismatching entry aborts the install.
+        grep -F "$TARBALL" checksums.txt | sha256sum -c - || {
+          echo "Checksum verification failed for ${TARBALL}" >&2
+          exit 2
+        }
+
+        # When cosign is available, additionally verify the release signature
+        # on the checksum file. Keyless verification binds the artifact to the
+        # repository's release workflow identity.
+        if command -v cosign >/dev/null 2>&1 && curl -sSfL "${BASE}/checksums.txt.sig" -o "${TMP}/checksums.txt.sig" 2>/dev/null; then
+          cosign verify-blob \
+            --bundle "${TMP}/checksums.txt.sig" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "https://github.com/Nexora-NHI/nexora-cli/.github/workflows/release.yml@refs/tags/" \
+            "${TMP}/checksums.txt" || {
+            echo "Signature verification failed for checksums.txt" >&2
+            exit 2
+          }
+          echo "Release signature verified"
+        else
+          echo "cosign not available or no signature asset; proceeding with checksum verification only" >&2
+        fi
+
+        tar xzf "$TARBALL"
+        INSTALL_DIR="$HOME/.local/bin"
+        mkdir -p "$INSTALL_DIR"
+        install -m 0755 nexora "$INSTALL_DIR/nexora"
+        echo "$INSTALL_DIR" >> "$GITHUB_PATH"
+        "$INSTALL_DIR/nexora" version
+
+    # Stage 1 of 3: run the scan. Findings never block this step — the scan
+    # exit code is captured so SARIF upload and policy enforcement can run
+    # in the correct order afterwards.
+    - name: Run Nexora Scan
+      shell: bash
+      env:
+        SCAN_TYPE: ${{ inputs.scan-type }}
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_FORMAT: ${{ inputs.format }}
+        SCAN_SEVERITY: ${{ inputs.severity }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+        SCAN_OUTPUT: ${{ inputs.output }}
+        INPUT_GH_TOKEN: ${{ inputs.github-token }}
+        REPOSITORY_OWNER: ${{ github.repository_owner }}
+      run: |
+        set -euo pipefail
+
+        case "$SCAN_TYPE" in
+          workflows|k8s|iac|github) ;;
+          *) echo "Unsupported scan type: $SCAN_TYPE" >&2; exit 2 ;;
+        esac
+
+        if [ -n "$INPUT_GH_TOKEN" ]; then
+          export GITHUB_TOKEN="$INPUT_GH_TOKEN"
+        fi
+
+        args=(
+          scan "$SCAN_TYPE"
+          --severity "$SCAN_SEVERITY"
+          --format "$SCAN_FORMAT"
+          --output "$SCAN_OUTPUT"
+        )
+
+        args+=(--fail-on "$SCAN_FAIL_ON")
+
+        if [ "$SCAN_TYPE" = "github" ]; then
+          args+=(--org "$REPOSITORY_OWNER")
+        else
+          args+=(--path "$SCAN_PATH")
+        fi
+
+        set +e
+        nexora "${args[@]}"
+        SCAN_EXIT=$?
+        set -e
+
+        # Exit codes 0 (no blocking findings), 1 (blocking findings) and 3
+        # (incomplete scan) all mean the scan ran and produced output.
+        # 2 means execution failure — there may be nothing valid to upload.
+        echo "scan_exit=$SCAN_EXIT" >> "$GITHUB_ENV"
+        if [ "$SCAN_EXIT" -eq 2 ]; then
+          echo "Scan execution failed" >&2
+          exit 2
+        fi
+        if [ "$SCAN_EXIT" -eq 3 ]; then
+          echo "::warning::Scan incomplete: some inputs could not be analyzed. Results are partial."
+        fi
+
+    # Stage 2 of 3: publish findings even when blocking violations exist.
     - name: Upload SARIF to GitHub Code Scanning
-      if: inputs.upload-sarif == 'true' && inputs.format == 'sarif'
+      if: always() && inputs.upload-sarif == 'true' && inputs.format == 'sarif'
       uses: github/codeql-action/upload-sarif@60168efe1c415ce0f5521ea06d5c2062adbeed1b # v3
       with:
         sarif_file: ${{ inputs.output }}
+
+    # Stage 3 of 3: enforce policy only after results have been processed.
+    - name: Enforce scan policy
+      if: always()
+      shell: bash
+      env:
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        SCAN_EXIT="${scan_exit:-2}"
+
+        if [ "$SCAN_EXIT" -eq 3 ]; then
+          echo "Scan incomplete. Refusing to treat partial results as clean." >&2
+          exit 3
+        fi
+        if [ "$SCAN_EXIT" -eq 2 ]; then
+          echo "Scan execution failed." >&2
+          exit 2
+        fi
+        if [ "$SCAN_EXIT" -eq 1 ] && [ "$SCAN_FAIL_ON" != "never" ]; then
+          echo "Blocking findings at or above '$SCAN_FAIL_ON' severity. See SARIF results." >&2
+          exit 1
+        fi
+        echo "Scan policy passed."

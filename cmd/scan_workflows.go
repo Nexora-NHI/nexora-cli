@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -15,8 +14,10 @@ var (
 	wfFormat    string
 	wfOutput    string
 	wfSeverity  string
+	wfFailOn    string
 	wfBundle    string
 	wfThreshold finding.Severity
+	wfFailOnSev finding.Severity
 )
 
 var scanWorkflowsCmd = &cobra.Command{
@@ -37,11 +38,16 @@ For scanning a live GitHub organisation via the API, use: nexora scan github`,
 			return fmt.Errorf("invalid --severity: %w", err)
 		}
 		wfThreshold = sev
+		failOn, err := parseFailOnFlag(wfFailOn)
+		if err != nil {
+			return fmt.Errorf("invalid --fail-on: %w", err)
+		}
+		wfFailOnSev = failOn
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scanner := ghscanner.New()
-		findings, err := scanner.ScanPath(wfPath)
+		findings, cov, err := scanner.ScanPathC(wfPath)
 		if err != nil {
 			return fmt.Errorf("scan failed: %w", err)
 		}
@@ -49,14 +55,7 @@ For scanning a live GitHub organisation via the API, use: nexora scan github`,
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, wfThreshold)
 
-		if err := writeFindings(cmd, filtered, wfFormat, wfOutput, wfBundle, ""); err != nil {
-			return err
-		}
-
-		if len(filtered) > 0 {
-			os.Exit(1)
-		}
-		return nil
+		return finishScan(cmd, filtered, cov, wfFailOnSev, wfFormat, wfOutput, wfBundle)
 	},
 }
 
@@ -65,6 +64,7 @@ func init() {
 	scanWorkflowsCmd.Flags().StringVar(&wfPath, "path", "", "path to workflow files directory or single file")
 	scanWorkflowsCmd.Flags().StringVar(&wfFormat, "format", "table", "output format: table|json|sarif|ocsf")
 	scanWorkflowsCmd.Flags().StringVar(&wfOutput, "output", "", "write output to file (default: stdout)")
-	scanWorkflowsCmd.Flags().StringVar(&wfSeverity, "severity", "info", "minimum severity threshold: info|low|medium|high|critical")
+	scanWorkflowsCmd.Flags().StringVar(&wfSeverity, "severity", "info", "minimum severity to report: info|low|medium|high|critical")
+	scanWorkflowsCmd.Flags().StringVar(&wfFailOn, "fail-on", "high", "minimum severity that fails the scan: info|low|medium|high|critical|never")
 	scanWorkflowsCmd.Flags().StringVar(&wfBundle, "bundle", "", "create integrity-checked evidence bundle in this directory")
 }

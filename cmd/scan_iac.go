@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -15,7 +14,9 @@ var (
 	iacFormat    string
 	iacOutput    string
 	iacSeverity  string
+	iacFailOn    string
 	iacThreshold finding.Severity
+	iacFailOnSev finding.Severity
 )
 
 var scanIaCCmd = &cobra.Command{
@@ -31,11 +32,16 @@ var scanIaCCmd = &cobra.Command{
 			return fmt.Errorf("invalid --severity: %w", err)
 		}
 		iacThreshold = sev
+		failOn, err := parseFailOnFlag(iacFailOn)
+		if err != nil {
+			return fmt.Errorf("invalid --fail-on: %w", err)
+		}
+		iacFailOnSev = failOn
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
 		scanner := iacscanner.New()
-		findings, err := scanner.ScanPath(iacPath)
+		findings, cov, err := scanner.ScanPathC(iacPath)
 		if err != nil {
 			return fmt.Errorf("scan failed: %w", err)
 		}
@@ -43,14 +49,7 @@ var scanIaCCmd = &cobra.Command{
 		finding.Sort(findings)
 		filtered := finding.Filter(findings, iacThreshold)
 
-		if err := writeFindings(cmd, filtered, iacFormat, iacOutput, "", ""); err != nil {
-			return err
-		}
-
-		if len(filtered) > 0 {
-			os.Exit(1)
-		}
-		return nil
+		return finishScan(cmd, filtered, cov, iacFailOnSev, iacFormat, iacOutput, "")
 	},
 }
 
@@ -59,5 +58,6 @@ func init() {
 	scanIaCCmd.Flags().StringVar(&iacPath, "path", "", "path to IaC directory or file")
 	scanIaCCmd.Flags().StringVar(&iacFormat, "format", "table", "output format: table|json|sarif|ocsf")
 	scanIaCCmd.Flags().StringVar(&iacOutput, "output", "", "write output to file (default: stdout)")
-	scanIaCCmd.Flags().StringVar(&iacSeverity, "severity", "info", "minimum severity threshold: info|low|medium|high|critical")
+	scanIaCCmd.Flags().StringVar(&iacSeverity, "severity", "info", "minimum severity to report: info|low|medium|high|critical")
+	scanIaCCmd.Flags().StringVar(&iacFailOn, "fail-on", "high", "minimum severity that fails the scan: info|low|medium|high|critical|never")
 }

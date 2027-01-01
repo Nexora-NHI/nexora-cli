@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"strings"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -68,5 +69,15 @@ func parseLevel(s string) zerolog.Level {
 }
 
 func parseSeverityFlag(s string) (finding.Severity, error) {
+	return finding.ParseSeverity(s)
+}
+
+// parseFailOnFlag parses the --fail-on value. "never" maps to a severity one
+// above critical, which no finding can reach, so the scan never fails on
+// findings (exit 3 for incomplete scans still applies).
+func parseFailOnFlag(s string) (finding.Severity, error) {
+	if strings.EqualFold(strings.TrimSpace(s), "never") {
+		return finding.SeverityCritical + 1, nil
+	}
 	return finding.ParseSeverity(s)
 }

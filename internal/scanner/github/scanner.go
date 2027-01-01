@@ -25,10 +25,19 @@ type Scanner struct{}
 func New() *Scanner { return &Scanner{} }
 
 func (s *Scanner) ScanPath(root string) ([]finding.Finding, error) {
+	findings, _, err := s.ScanPathC(root)
+	return findings, err
+}
+
+// ScanPathC scans a path tree and reports coverage: which files were
+// analyzed and which could not be. Results from an incomplete scan must
+// not be treated as a complete assessment.
+func (s *Scanner) ScanPathC(root string) ([]finding.Finding, finding.ScanCoverage, error) {
 	var all []finding.Finding
+	var cov finding.ScanCoverage
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			log.Warn().Err(err).Str("path", path).Msg("walk error")
+			cov.RecordFailure(path, fmt.Sprintf("walk error: %v", err))
 			return nil
 		}
 		if d.IsDir() {
@@ -39,13 +48,14 @@ func (s *Scanner) ScanPath(root string) ([]finding.Finding, error) {
 		}
 		findings, scanErr := s.ScanFile(path)
 		if scanErr != nil {
-			log.Warn().Err(scanErr).Str("file", path).Msg("scan error")
+			cov.RecordFailure(path, scanErr.Error())
 			return nil
 		}
+		cov.RecordSuccess()
 		all = append(all, findings...)
 		return nil
 	})
-	return all, err
+	return all, cov, err
 }
 
 func (s *Scanner) ScanFile(filePath string) ([]finding.Finding, error) {
@@ -54,8 +64,7 @@ func (s *Scanner) ScanFile(filePath string) ([]finding.Finding, error) {
 		return nil, fmt.Errorf("stat %s: %w", filePath, err)
 	}
 	if info.Size() > maxFileSize {
-		log.Warn().Str("file", filePath).Int64("size", info.Size()).Msg("file exceeds max size, skipping")
-		return nil, nil
+		return nil, fmt.Errorf("file size %d bytes exceeds limit, not analyzed", info.Size())
 	}
 
 	data, err := os.ReadFile(filePath)
@@ -76,12 +85,10 @@ func (s *Scanner) ScanBytes(data []byte, filePath string) ([]finding.Finding, er
 			if err == io.EOF {
 				break
 			}
-			log.Warn().Err(err).Str("file", filePath).Msg("yaml parse error, skipping")
-			return nil, nil
+			return nil, fmt.Errorf("yaml parse error: %v", err)
 		}
 		if !checkNodeLimits(&doc) {
-			log.Warn().Str("file", filePath).Msg("yaml node limits exceeded, skipping")
-			return nil, nil
+			return nil, fmt.Errorf("yaml document exceeds node limits, not analyzed")
 		}
 		findings, err := runAllRules(&doc, filePath)
 		if err != nil {
