@@ -50,7 +50,7 @@ func Write(dir, scanID, version string, findings []finding.Finding, cov finding.
 
 	files := map[string]func() error{
 		"findings.json": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -58,7 +58,7 @@ func Write(dir, scanID, version string, findings []finding.Finding, cov finding.
 			return output.WriteJSON(f, scanID, version, findings, cov)
 		},
 		"findings.sarif": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.sarif"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.sarif"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,7 @@ func Write(dir, scanID, version string, findings []finding.Finding, cov finding.
 			return output.WriteSARIF(f, version, findings, cov)
 		},
 		"findings.ocsf.jsonl": func() error {
-			f, err := os.OpenFile(filepath.Join(dir, "findings.ocsf.jsonl"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "findings.ocsf.jsonl"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -81,7 +81,7 @@ func Write(dir, scanID, version string, findings []finding.Finding, cov finding.
 				TotalFindings:    len(findings),
 				Coverage:         cov,
 			}
-			f, err := os.OpenFile(filepath.Join(dir, "scan-metadata.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+			f, err := os.OpenFile(filepath.Join(dir, "scan-metadata.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 			if err != nil {
 				return err
 			}
@@ -116,7 +116,7 @@ func Write(dir, scanID, version string, findings []finding.Finding, cov finding.
 		FilesRootHash:    rootHash,
 	}
 
-	mf, err := os.OpenFile(filepath.Join(dir, "manifest.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
+	mf, err := os.OpenFile(filepath.Join(dir, "manifest.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600) // #nosec G304 -- constant filename inside the operator-specified output directory
 	if err != nil {
 		return fmt.Errorf("create manifest.json: %w", err)
 	}
@@ -145,7 +145,7 @@ func computeFileEntries(dir string, names []string) ([]FileEntry, error) {
 }
 
 func hashFile(path string) (sha256sum, sha512sum string, err error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 -- callers pass either files written by this package or manifest paths validated by safeJoin and symlink-component resolution
 	if err != nil {
 		return "", "", err
 	}

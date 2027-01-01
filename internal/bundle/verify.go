@@ -55,7 +55,7 @@ func safeJoin(dir, name string) (string, error) {
 
 func Verify(dir string) ([]VerifyResult, error) {
 	manifestPath := filepath.Join(dir, "manifest.json")
-	data, err := os.ReadFile(manifestPath)
+	data, err := os.ReadFile(manifestPath) // #nosec G304 -- constant filename inside the operator-specified bundle directory
 	if err != nil {
 		return nil, fmt.Errorf("read manifest.json: %w", err)
 	}

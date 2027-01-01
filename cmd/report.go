@@ -38,7 +38,7 @@ Example:
 		return nil
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		data, err := os.ReadFile(reportInput)
+		data, err := os.ReadFile(reportInput) // #nosec G304 -- operator-specified --input file; reading it is the command's purpose
 		if err != nil {
 			return fmt.Errorf("read input: %w", err)
 		}
@@ -86,7 +86,7 @@ func writeFindings(cmd *cobra.Command, findings []finding.Finding, format, outpu
 
 	var w io.Writer
 	if outputPath != "" {
-		f, err := os.Create(outputPath)
+		f, err := os.Create(outputPath) // #nosec G304 -- operator-specified --output file; creating it is the command's purpose
 		if err != nil {
 			return fmt.Errorf("create output file: %w", err)
 		}

@@ -41,7 +41,7 @@ Workflow:
 }
 
 func loadSnapshot(path string) (*audit.CredentialAudit, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- operator-specified snapshot file; reading it is the command's purpose
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
