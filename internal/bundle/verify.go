@@ -22,8 +22,20 @@ func safeJoin(dir, name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("empty file name")
 	}
+	// Separator semantics must not depend on the host platform: a manifest
+	// written on one OS can be verified on another. Treat both slash styles
+	// as separators for validation, so a backslash traversal written for
+	// Windows is rejected on Linux just as a slash traversal is rejected
+	// on Windows.
+	isSep := func(r rune) bool { return r == '/' || r == 0x5C }
+	for _, segment := range strings.FieldsFunc(name, isSep) {
+		if segment == ".." {
+			return "", fmt.Errorf("path %q escapes bundle directory", name)
+		}
+	}
 	clean := filepath.Clean(name)
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+	volume := filepath.VolumeName(clean)
+	if filepath.IsAbs(clean) || volume != "" || strings.HasPrefix(name, "/") || strings.HasPrefix(name, string(rune(0x5C))) {
 		return "", fmt.Errorf("path %q escapes bundle directory", name)
 	}
 	joined := filepath.Join(dir, clean)
