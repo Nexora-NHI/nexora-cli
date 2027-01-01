@@ -141,7 +141,7 @@ func runMap(cmd *cobra.Command, args []string) error {
 
 				for i, nodeID := range path.Path {
 					node := identityGraph.Nodes[nodeID]
-					prefix := "  "
+					var prefix string
 					if i == len(path.Path)-1 {
 						prefix = "  └─"
 					} else {
@@ -169,7 +169,7 @@ func runMap(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("unsupported format: %s (use dot or mermaid)", mapFormat)
 		}
 
-		if err := os.WriteFile(mapOutput, data, 0644); err != nil {
+		if err := os.WriteFile(mapOutput, data, 0600); err != nil {
 			return err
 		}
 		fmt.Printf("\n📄 Graph exported to: %s\n", mapOutput)
@@ -196,9 +196,10 @@ func printBlastRadius(g *graph.IdentityGraph, result *graph.BlastRadiusResult) {
 			node := g.Nodes[nodeID]
 			indent := strings.Repeat("  ", i)
 			risk := ""
-			if node.Risk == graph.RiskCritical {
+			switch node.Risk {
+			case graph.RiskCritical:
 				risk = " ⚠️  CRITICAL"
-			} else if node.Risk == graph.RiskHigh {
+			case graph.RiskHigh:
 				risk = " ⚠️  HIGH"
 			}
 			fmt.Printf("%s└─ %s (%s)%s\n", indent, node.Name, node.Type, risk)

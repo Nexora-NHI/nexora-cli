@@ -280,8 +280,8 @@ func (a *GitHubAuditor) auditGitHubApps(ctx context.Context, org string) ([]Audi
 				},
 			}
 
-			if suspendedAt := inst.GetSuspendedAt(); !suspendedAt.Time.IsZero() {
-				cred.Metadata["suspended_at"] = suspendedAt.Time.Format(time.RFC3339)
+			if suspendedAt := inst.GetSuspendedAt(); !suspendedAt.IsZero() {
+				cred.Metadata["suspended_at"] = suspendedAt.Format(time.RFC3339)
 			}
 
 			if inst.Permissions != nil {

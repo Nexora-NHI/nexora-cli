@@ -359,8 +359,8 @@ func (g *IdentityGraph) ToDOT() string {
 			shape = "hexagon"
 		}
 
-		sb.WriteString(fmt.Sprintf("  \"%s\" [label=\"%s\\n(%s)\" shape=%s style=filled fillcolor=\"%s\"];\n",
-			id, node.Name, node.Type, shape, fillcolor))
+		fmt.Fprintf(&sb, "  \"%s\" [label=\"%s\\n(%s)\" shape=%s style=filled fillcolor=\"%s\"];\n",
+			id, node.Name, node.Type, shape, fillcolor)
 	}
 
 	sb.WriteString("\n")
@@ -381,8 +381,8 @@ func (g *IdentityGraph) ToDOT() string {
 			label += "\\n(" + edge.Via + ")"
 		}
 
-		sb.WriteString(fmt.Sprintf("  \"%s\" -> \"%s\" [label=\"%s\" color=\"%s\"];\n",
-			edge.From, edge.To, label, color))
+		fmt.Fprintf(&sb, "  \"%s\" -> \"%s\" [label=\"%s\" color=\"%s\"];\n",
+			edge.From, edge.To, label, color)
 	}
 
 	sb.WriteString("}\n")
@@ -403,7 +403,7 @@ func (g *IdentityGraph) ToMermaid() string {
 			shape = "{{\"%s\"}}"
 		}
 
-		sb.WriteString(fmt.Sprintf("  %s%s\n", id, fmt.Sprintf(shape, node.Name)))
+		fmt.Fprintf(&sb, "  %s%s\n", id, fmt.Sprintf(shape, node.Name))
 	}
 
 	for _, edge := range g.Edges {
@@ -413,7 +413,7 @@ func (g *IdentityGraph) ToMermaid() string {
 			arrow = "==>"
 		}
 
-		sb.WriteString(fmt.Sprintf("  %s %s|%s| %s\n", edge.From, arrow, edge.Relation, edge.To))
+		fmt.Fprintf(&sb, "  %s %s|%s| %s\n", edge.From, arrow, edge.Relation, edge.To)
 	}
 
 	sb.WriteString("\n  classDef critical fill:#ff6b6b\n")
@@ -423,11 +423,11 @@ func (g *IdentityGraph) ToMermaid() string {
 	for id, node := range g.Nodes {
 		switch node.Risk {
 		case RiskCritical:
-			sb.WriteString(fmt.Sprintf("  class %s critical\n", id))
+			fmt.Fprintf(&sb, "  class %s critical\n", id)
 		case RiskHigh:
-			sb.WriteString(fmt.Sprintf("  class %s high\n", id))
+			fmt.Fprintf(&sb, "  class %s high\n", id)
 		case RiskMedium:
-			sb.WriteString(fmt.Sprintf("  class %s medium\n", id))
+			fmt.Fprintf(&sb, "  class %s medium\n", id)
 		}
 	}
 
@@ -445,7 +445,7 @@ func generateNodeID(node *IdentityNode) string {
 func (g *IdentityGraph) Summary() string {
 	var sb strings.Builder
 
-	sb.WriteString(fmt.Sprintf("Identity Graph: %d nodes, %d edges\n\n", len(g.Nodes), len(g.Edges)))
+	fmt.Fprintf(&sb, "Identity Graph: %d nodes, %d edges\n\n", len(g.Nodes), len(g.Edges))
 
 	typeCount := make(map[NodeType]int)
 	riskCount := make(map[RiskLevel]int)
@@ -456,13 +456,13 @@ func (g *IdentityGraph) Summary() string {
 
 	sb.WriteString("By Type:\n")
 	for t, c := range typeCount {
-		sb.WriteString(fmt.Sprintf("  %-25s %d\n", t, c))
+		fmt.Fprintf(&sb, "  %-25s %d\n", t, c)
 	}
 
 	sb.WriteString("\nBy Risk:\n")
 	for _, r := range []RiskLevel{RiskCritical, RiskHigh, RiskMedium, RiskLow, RiskInfo} {
 		if c, ok := riskCount[r]; ok {
-			sb.WriteString(fmt.Sprintf("  %-10s %d\n", r, c))
+			fmt.Fprintf(&sb, "  %-10s %d\n", r, c)
 		}
 	}
 

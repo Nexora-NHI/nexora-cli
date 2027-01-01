@@ -1,6 +1,7 @@
 package drift
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -61,5 +62,45 @@ func TestNoDriftWhenIdentical(t *testing.T) {
 	d := Compare(s, s)
 	if len(d.Added)+len(d.Removed)+len(d.ScopeExpanded)+len(d.ScopeReduced)+len(d.RiskIncreased)+len(d.RiskDecreased) != 0 {
 		t.Errorf("identical snapshots must produce empty diff, got %+v", d)
+	}
+}
+
+func TestEmptyAndSummary(t *testing.T) {
+	d := &Diff{}
+	if !d.Empty() {
+		t.Errorf("zero diff must be empty")
+	}
+	d2 := Compare(
+		snap(cred("a", "contents:read", audit.RiskLow)),
+		snap(cred("a", "contents:write", audit.RiskHigh), cred("b", "", audit.RiskLow)),
+	)
+	if d2.Empty() {
+		t.Errorf("diff with changes must not be empty")
+	}
+	s := d2.Summary()
+	for _, want := range []string{"New credentials:", "Privilege expansions", "contents:read -> contents:write", "Risk increases"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("summary missing %q", want)
+		}
+	}
+}
+
+func TestScopeExpandsEdges(t *testing.T) {
+	cases := []struct {
+		before, after string
+		expands       bool
+	}{
+		{"contents:read", "contents:write", true},
+		{"contents:write", "contents:read", false},
+		{"read-only", "admin:write, contents:write", true},
+		{"contents:read", "contents:read", false},
+		{"contents:write", "contents:write, secrets:write", true},
+		{"contents:write, secrets:write", "contents:write", false},
+		{"", "contents:read", true},
+	}
+	for _, tc := range cases {
+		if got := scopeExpands(tc.before, tc.after); got != tc.expands {
+			t.Errorf("scopeExpands(%q, %q) = %v, want %v", tc.before, tc.after, got, tc.expands)
+		}
 	}
 }
