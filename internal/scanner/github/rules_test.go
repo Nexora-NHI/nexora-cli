@@ -162,3 +162,69 @@ jobs:
 	require.NoError(t, err)
 	assert.True(t, hasRule(findings, "NXR-GH-008"))
 }
+
+func TestCheckPRTMisuse_BenignBranchName_NoFinding(t *testing.T) {
+	doc := parseDoc(t, `
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: feature/sharma-shared-utils
+`)
+	findings, err := CheckPRTMisuse(doc, "test.yml")
+	require.NoError(t, err)
+	assert.False(t, hasRule(findings, "NXR-GH-003"), "benign branch name containing 'sha'/'head' substrings must not be flagged")
+}
+
+func TestCheckPRTMisuse_HeadRefCheckout(t *testing.T) {
+	doc := parseDoc(t, `
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+`)
+	findings, err := CheckPRTMisuse(doc, "test.yml")
+	require.NoError(t, err)
+	assert.True(t, hasRule(findings, "NXR-GH-003"))
+}
+
+func TestCheckPRTMisuse_RefsPullCheckout(t *testing.T) {
+	doc := parseDoc(t, `
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/pull/123/head
+`)
+	findings, err := CheckPRTMisuse(doc, "test.yml")
+	require.NoError(t, err)
+	assert.True(t, hasRule(findings, "NXR-GH-003"))
+}
+
+func TestCheckUntrustedInputInRun_HeadRef(t *testing.T) {
+	doc := parseDoc(t, `
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.head_ref }}"
+`)
+	findings, err := CheckUntrustedInputInRun(doc, "test.yml")
+	require.NoError(t, err)
+	assert.True(t, hasRule(findings, "NXR-GH-007"), "github.head_ref is attacker-controlled and must be flagged")
+}

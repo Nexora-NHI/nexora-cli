@@ -178,7 +178,7 @@ func (b *GitHubGraphBuilder) analyzeWorkflowContent(content string, workflowNode
 				if strings.Contains(strings.ToUpper(envKey), "SECRET") ||
 					strings.Contains(strings.ToUpper(envKey), "TOKEN") ||
 					strings.Contains(strings.ToUpper(envKey), "KEY") {
-					
+
 					secretNode := &IdentityNode{
 						ID:       fmt.Sprintf("secret-%s", envKey),
 						Name:     envKey,

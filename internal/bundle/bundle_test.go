@@ -76,3 +76,28 @@ func TestManifestHasRequiredFields(t *testing.T) {
 	assert.NotEmpty(t, m.FilesRootHash)
 	assert.Len(t, m.Files, 4)
 }
+
+func TestVerifyRejectsPathTraversal(t *testing.T) {
+	dir := t.TempDir()
+	m := Manifest{
+		ScanID:           "test",
+		ScanTimestampUTC: "2024-01-01T00:00:00Z",
+		Files: []FileEntry{
+			{Name: "../../../etc/passwd", SHA256: "x", SHA512: "y"},
+			{Name: `..\..\evil`, SHA256: "x", SHA512: "y"},
+		},
+		FilesRootHash: "z",
+	}
+	data, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0o600))
+	results, err := Verify(dir)
+	require.NoError(t, err)
+	for _, r := range results {
+		if r.File == "manifest.json (root hash)" {
+			continue
+		}
+		assert.False(t, r.Passed)
+		assert.Contains(t, r.Reason, "invalid file name", "traversal entries must be rejected, got: %s", r.Reason)
+	}
+}

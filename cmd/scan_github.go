@@ -151,12 +151,11 @@ This is the ONLY command that makes network calls.`,
 }
 
 func splitRepo(fullName string) (owner, repo string, err error) {
-	for i, c := range fullName {
-		if c == '/' {
-			return fullName[:i], fullName[i+1:], nil
-		}
+	parts := strings.Split(fullName, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", fmt.Errorf("expected owner/repo format, got %q", fullName)
 	}
-	return "", "", fmt.Errorf("expected owner/repo format, got %q", fullName)
+	return parts[0], parts[1], nil
 }
 
 func init() {

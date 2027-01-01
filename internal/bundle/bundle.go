@@ -49,7 +49,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 
 	files := map[string]func() error{
 		"findings.json": func() error {
-			f, err := os.Create(filepath.Join(dir, "findings.json"))
+			f, err := os.OpenFile(filepath.Join(dir, "findings.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -57,7 +57,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 			return output.WriteJSON(f, scanID, version, findings)
 		},
 		"findings.sarif": func() error {
-			f, err := os.Create(filepath.Join(dir, "findings.sarif"))
+			f, err := os.OpenFile(filepath.Join(dir, "findings.sarif"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -65,7 +65,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 			return output.WriteSARIF(f, version, findings)
 		},
 		"findings.ocsf.jsonl": func() error {
-			f, err := os.Create(filepath.Join(dir, "findings.ocsf.jsonl"))
+			f, err := os.OpenFile(filepath.Join(dir, "findings.ocsf.jsonl"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -79,7 +79,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 				Version:          version,
 				TotalFindings:    len(findings),
 			}
-			f, err := os.Create(filepath.Join(dir, "scan-metadata.json"))
+			f, err := os.OpenFile(filepath.Join(dir, "scan-metadata.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 			if err != nil {
 				return err
 			}
@@ -114,7 +114,7 @@ func Write(dir, scanID, version string, findings []finding.Finding) error {
 		FilesRootHash:    rootHash,
 	}
 
-	mf, err := os.Create(filepath.Join(dir, "manifest.json"))
+	mf, err := os.OpenFile(filepath.Join(dir, "manifest.json"), os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create manifest.json: %w", err)
 	}

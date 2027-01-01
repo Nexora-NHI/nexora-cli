@@ -5,12 +5,40 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type VerifyResult struct {
 	File   string
 	Passed bool
 	Reason string
+}
+
+// safeJoin resolves name inside dir and rejects absolute paths, parent
+// traversals, and anything escaping the bundle directory. Manifests are
+// untrusted input: without this check a tampered manifest could make the
+// verifier hash (and report on) arbitrary files elsewhere on disk.
+func safeJoin(dir, name string) (string, error) {
+	if name == "" {
+		return "", fmt.Errorf("empty file name")
+	}
+	clean := filepath.Clean(name)
+	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes bundle directory", name)
+	}
+	joined := filepath.Join(dir, clean)
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	absJoined, err := filepath.Abs(joined)
+	if err != nil {
+		return "", err
+	}
+	if absJoined != absDir && !strings.HasPrefix(absJoined, absDir+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %q escapes bundle directory", name)
+	}
+	return joined, nil
 }
 
 func Verify(dir string) ([]VerifyResult, error) {
@@ -28,7 +56,15 @@ func Verify(dir string) ([]VerifyResult, error) {
 	results := make([]VerifyResult, 0, len(manifest.Files)+1)
 
 	for _, entry := range manifest.Files {
-		path := filepath.Join(dir, entry.Name)
+		path, err := safeJoin(dir, entry.Name)
+		if err != nil {
+			results = append(results, VerifyResult{
+				File:   entry.Name,
+				Passed: false,
+				Reason: fmt.Sprintf("invalid file name: %v", err),
+			})
+			continue
+		}
 		actual256, actual512, err := hashFile(path)
 		if err != nil {
 			results = append(results, VerifyResult{

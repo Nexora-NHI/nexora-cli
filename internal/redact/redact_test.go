@@ -69,3 +69,25 @@ func repeat(s string, n int) string {
 	}
 	return string(out)
 }
+
+func TestRedactAdditionalTokenTypes(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{"GHU user-to-server", "token: ghu_" + repeat("A", 36)},
+		{"fine-grained PAT long", "pat: github_pat_11ABCDEFG0" + repeat("x", 60)},
+		{"slack bot", "xoxb-" + repeat("1", 12) + "-" + repeat("2", 13) + "-" + repeat("a", 24)},
+		{"google api key", "key=AIza" + repeat("B", 35)},
+		{"stripe live secret", "sk" + "_live_" + repeat("D", 24)},
+		{"npm token", "//registry.npmjs.org/:_authToken=npm_" + repeat("C", 36)},
+		{"jwt", "eyJ" + repeat("H", 20) + "." + "eyJ" + repeat("P", 20) + "." + repeat("S", 20)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := String(tc.input)
+			assert.Contains(t, out, "[REDACTED:", "input should be redacted: %s", tc.input)
+			assert.True(t, HasSecret(tc.input), "HasSecret should detect: %s", tc.input)
+		})
+	}
+}

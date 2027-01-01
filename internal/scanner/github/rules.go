@@ -12,7 +12,17 @@ import (
 )
 
 var reCommitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
-var reUntrustedCtx = regexp.MustCompile(`github\.(event\.issue\.title|event\.issue\.body|event\.pull_request\.title|event\.pull_request\.body|event\.comment\.body|event\.review\.body|event\.review_comment\.body)`)
+var reUntrustedCtx = regexp.MustCompile(`github\.(head_ref|event\.issue\.title|event\.issue\.body|event\.pull_request\.title|event\.pull_request\.body|event\.comment\.body|event\.review\.body|event\.review_comment\.body)`)
+
+// rePRHeadCheckout matches references to PR head code: exact GitHub context
+// expressions or refs/pull/N/(head|merge) refspecs. Deliberately avoids
+// substring matching so benign branch names (e.g. "feature/sharma") are not
+// flagged.
+var rePRHeadCheckout = regexp.MustCompile(`(github\.event\.pull_request\.head\.(sha|ref)|github\.head_ref|refs/pull/[^/\s]+/(head|merge)([/\s"']|$))`)
+
+func isPRHeadRef(ref string) bool {
+	return rePRHeadCheckout.MatchString(ref)
+}
 
 func CheckBroadPermissions(node *yaml.Node, filePath string) ([]finding.Finding, error) {
 	var findings []finding.Finding
@@ -136,7 +146,7 @@ func CheckPRTMisuse(node *yaml.Node, filePath string) ([]finding.Finding, error)
 			return
 		}
 		ref := refNode.Value
-		if strings.Contains(ref, "head") || strings.Contains(ref, "pull_request") || strings.Contains(ref, "sha") {
+		if isPRHeadRef(ref) {
 			f := finding.Finding{
 				RuleID:      "NXR-GH-003",
 				Severity:    finding.SeverityCritical,
