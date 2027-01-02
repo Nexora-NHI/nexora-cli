@@ -65,17 +65,6 @@ dockers:
       - "--label=org.opencontainers.image.source=https://github.com/Nexora-NHI/nexora-cli"
       - "--label=org.opencontainers.image.licenses=Apache-2.0"
 
-brews:
-  - repository:
-      owner: Nexora-NHI
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    homepage: "https://github.com/Nexora-NHI/nexora-cli"
-    description: "NHI risk scanner for GitHub Actions, Kubernetes, and IaC"
-    license: "Apache-2.0"
-    install: |
-      bin.install "nexora"
-
 changelog:
   sort: asc
   filters:
